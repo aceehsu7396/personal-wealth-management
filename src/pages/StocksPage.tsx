@@ -230,7 +230,18 @@ export function StocksPage() {
         </div>
         {open && (
           <div className="mt-2 space-y-2 pl-4 text-sm">
-            {signals && <p className="text-gray-700 dark:text-gray-300">{signals.headline}</p>}
+            {signals && (
+              <div>
+                <p className="text-gray-700 dark:text-gray-300">{signals.headline}</p>
+                {signals.reasons.length > 0 && (
+                  <ul className="mt-1 list-disc pl-5 text-xs text-gray-600 dark:text-gray-400">
+                    {signals.reasons.map((r) => (
+                      <li key={r}>{r}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <span className={muted}>觀察評等</span>
               {e.rating ? <AutoRatingBar rating={e.rating} compact /> : <span className={muted}>—</span>}

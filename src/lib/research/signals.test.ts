@@ -132,6 +132,55 @@ describe('stock entry rules', () => {
   })
 })
 
+describe('every advice says why', () => {
+  it('explains a wait before the verdict instead of asking to read the check', () => {
+    const inZone = run(thesis({ verdict: undefined }))
+    expect(inZone.action).toBe('wait')
+    expect(inZone.headline).not.toContain('先看完體檢')
+    expect(inZone.headline).toContain('還沒選結論')
+    expect(inZone.headline).toContain('買進區')
+    expect(inZone.reasons.some((r) => r.includes('體檢評等：體質佳'))).toBe(true)
+    const above = run(thesis({ verdict: undefined, currentPrice: 1100 }))
+    expect(above.headline).toContain('9.1%')
+    expect(above.reasons.at(-1)).toContain('下一步')
+  })
+
+  it('names what is missing when it cannot price the card', () => {
+    const r = run(thesis({ fairValueBull: 0 }))
+    expect(r.headline).toContain('樂觀合理價')
+    expect(r.reasons.length).toBeGreaterThan(0)
+  })
+
+  it('gives reasons for every stock action', () => {
+    const held = (avgCost: number, weightPercent = 3): HeldPosition => ({ shares: 1000, avgCost, weightPercent })
+    const cases = [
+      run(thesis()),
+      run(thesis({ currentPrice: 650 })),
+      run(thesis({ currentPrice: 1100 })),
+      run(thesis({ currentPrice: 1700 })),
+      run(thesis({ verdict: 'pass', verdictNote: '毛利下滑' } as Partial<StockThesis>)),
+      run(thesis({ verdict: 'watch' })),
+      run(thesis({ currentPrice: 2000 }), { holding: held(900) }),
+      run(thesis({ currentPrice: 1650 }), { holding: held(900) }),
+      run(thesis({ currentPrice: 950 }), { holding: held(900) }),
+      run(thesis({ currentPrice: 1200 }), { holding: held(1000) }),
+    ]
+    expect(new Set(cases.map((c) => c.action))).toEqual(new Set(['buy', 'wait', 'avoid', 'exit', 'trim', 'add', 'hold']))
+    for (const c of cases) expect(c.reasons.length, `${c.action}: ${c.headline}`).toBeGreaterThan(0)
+    expect(cases[4].reasons).toContain('你的理由：毛利下滑')
+  })
+
+  it('gives the trend numbers for every ETF action', () => {
+    const etf = (verdict: StockThesis['verdict'], t: Partial<TechnicalSnapshot>) => run(thesis({ kind: 'etf', verdict } as Partial<StockThesis>, t))
+    const noVerdict = etf(undefined, {})
+    expect(noVerdict.headline).toContain('還沒選結論')
+    expect(noVerdict.headline).not.toContain('先看完體檢')
+    for (const r of [noVerdict, etf('invest', {}), etf('invest', { close: 850, ret12m: -5 }), etf('invest', { close: 850, ret12m: 5 })]) {
+      expect(r.reasons.some((x) => x.includes('120 日線') && x.includes('12 個月報酬'))).toBe(true)
+    }
+  })
+})
+
 describe('held position rules', () => {
   const held = (avgCost: number, weightPercent = 3): HeldPosition => ({ shares: 1000, avgCost, weightPercent })
 
