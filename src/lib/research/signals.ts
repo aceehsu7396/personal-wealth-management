@@ -308,17 +308,22 @@ const vs = (name: string, level: number, price: number) => {
     : `現價 ${round2(price)}，要再跌 ${Math.abs(gap(price, level)).toFixed(1)}% 才到${name} ${round2(level)}`
 }
 
+const weakOf = (evaluation: ThesisEvaluation) =>
+  (evaluation.rating?.dimensions ?? [])
+    .filter((d) => d.tone === 'warn')
+    .map((d) => d.label)
+    .join('、')
+
 function ratingLine(thesis: StockThesis, evaluation: ThesisEvaluation): string | null {
   const overall = evaluation.rating?.overall
   const flags = thesis.auto?.stock?.redFlags ?? []
   const parts = [
-    overall ? `體檢評等：${OVERALL_LABELS[overall]}` : null,
+    overall ? `體檢評等：${OVERALL_LABELS[overall]}${weakOf(evaluation) ? `（未達標：${weakOf(evaluation)}）` : ''}` : null,
     flags.length > 0 ? `財報紅旗：${flags.map((f) => f.label).join('、')}` : null,
   ].filter((x): x is string => x !== null)
   return parts.length > 0 ? parts.join('；') : null
 }
 
-const noteLine = (thesis: StockThesis) => (thesis.verdictNote?.trim() ? `你的理由：${thesis.verdictNote.trim()}` : null)
 const lines = (...xs: (string | null | undefined | false)[]) => xs.filter((x): x is string => !!x)
 
 function decideStock(input: SignalInput, price: number, t: TechnicalSnapshot | null) {
@@ -348,9 +353,6 @@ function decideStock(input: SignalInput, price: number, t: TechnicalSnapshot | n
   if (holding) {
     const fromCost = holding.avgCost > 0 ? gap(holding.avgCost, price) : 0
     const costLine = `成本 ${round2(holding.avgCost)}，目前${pct(fromCost)}`
-    if (thesis.verdict === 'pass') {
-      return { action: 'exit' as const, headline: '你的結論已改為不投資，依計畫出清', reasons: lines('持有的理由已經不成立，繼續持有就不符合自己的計畫', noteLine(thesis), costLine) }
-    }
     if (price >= bull * EXIT_PREMIUM) {
       return {
         action: 'exit' as const,
@@ -393,33 +395,27 @@ function decideStock(input: SignalInput, price: number, t: TechnicalSnapshot | n
   }
 
   const inBuyZone = price <= buy
-  const where = inBuyZone ? vs('第 1 批價位', buy, price) : price > bull ? vs('樂觀合理價', bull, price) : vs('第 1 批價位', buy, price)
-  if (thesis.verdict === 'pass') {
-    return { action: 'avoid' as const, headline: '你的結論是不投資', reasons: lines('你在研究卡選了不投資，系統不會建議買進', noteLine(thesis), where) }
-  }
-  if (!thesis.verdict) {
-    const headline = inBuyZone
-      ? `等待：價格已進入買進區（≤ ${round2(buy)}），但你還沒選結論，所以先不建議買`
-      : price > bull
-        ? `等待：你還沒選結論，而且現價已高於樂觀合理價 ${round2(bull)}`
-        : `等待：你還沒選結論；現價離第 1 批價位 ${round2(buy)} 還差 ${Math.abs(gap(price, buy)).toFixed(1)}%`
+  const where = inBuyZone || price <= bull ? vs('第 1 批價位', buy, price) : vs('樂觀合理價', bull, price)
+  // Cheap but weak: the low price may be the business getting worse.
+  if (inBuyZone && evaluation.rating?.overall === 'weak') {
+    const zone = price <= bear ? '強力買進區' : '買進區'
     return {
       action: 'wait' as const,
-      headline,
-      reasons: lines(where, rating, '買不買要由你確認投資理由後決定；系統只依你的結論給買賣建議', '下一步：在研究卡的結論選「值得投資」「觀察」或「不投資」'),
+      headline: `已進入${zone}，但體檢偏弱，先等待`,
+      reasons: lines(
+        price <= bear ? vs('第 3 批價位', bear, price) : where,
+        rating,
+        '多數體檢面向未達標：價格便宜可能是體質變差，不一定是市場錯殺（價值陷阱）',
+        '等體檢改善到「留意」以上，或確認未達標的原因只是暫時的，再分批買進',
+      ),
     }
   }
-  if (thesis.verdict === 'watch') {
-    const why = '結論為觀察：投資理由還沒確認，系統不建議買進'
-    return inBuyZone
-      ? { action: 'wait' as const, headline: '已進入買進區；結論改為「值得投資」即可分批進場', reasons: lines(where, why, rating) }
-      : { action: 'wait' as const, headline: `結論為觀察，離第 1 批價位還差 ${Math.abs(gap(price, buy)).toFixed(1)}%`, reasons: lines(where, why, rating) }
-  }
+  const reasons = headwind ? [HEADWIND_NOTE] : []
   if (price <= bear) {
     return {
       action: 'buy' as const,
       headline: `跌破第 3 批價位 ${round2(bear)}，進入強力買進區，可加速完成三批`,
-      reasons: lines(vs('第 3 批價位', bear, price), '價格已低於悲觀情境的估值，安全邊際最大', rating, headwind && HEADWIND_NOTE),
+      reasons: lines(vs('第 3 批價位', bear, price), '價格已低於悲觀情境的估值，安全邊際最大', rating, ...reasons),
     }
   }
   if (inBuyZone) {
@@ -427,13 +423,13 @@ function decideStock(input: SignalInput, price: number, t: TechnicalSnapshot | n
       return {
         action: 'buy' as const,
         headline: '進入買進區但仍在破底：只買第 1 批，或等站回 20 日線再買',
-        reasons: lines(where, '趨勢偏空且跌破 20 日低點：價格可能還會再跌，先少量買', rating, headwind && HEADWIND_NOTE),
+        reasons: lines(where, '趨勢偏空且跌破 20 日低點：價格可能還會再跌，先少量買', rating, ...reasons),
       }
     }
     return {
       action: 'buy' as const,
       headline: `進入買進區（≤ ${round2(buy)}），買進第 1 批`,
-      reasons: lines(where, '第 1 批價位已扣掉安全邊際，現價夠便宜', rating, headwind && HEADWIND_NOTE),
+      reasons: lines(where, '第 1 批價位已扣掉安全邊際，現價夠便宜', rating, ...reasons),
     }
   }
   if (price <= bull) {
@@ -451,13 +447,8 @@ function decideStock(input: SignalInput, price: number, t: TechnicalSnapshot | n
 }
 
 function decideEtf(input: SignalInput, t: TechnicalSnapshot | null) {
-  const { thesis, holding } = input
+  const { holding } = input
   const core = '核心 ETF 照定期定額，不擇時；以下判斷用於交易部位的進出'
-  if (thesis.verdict === 'pass') {
-    return holding
-      ? { action: 'exit' as const, headline: '你的結論已改為不投資，依計畫出清', reasons: lines(core, '持有的理由已經不成立，繼續持有就不符合自己的計畫', noteLine(thesis)) }
-      : { action: 'avoid' as const, headline: '你的結論是不投資', reasons: lines(core, '你在研究卡選了不投資，系統不會建議買進', noteLine(thesis)) }
-  }
   if (!t || t.sma120 === null || t.ret12m === null) {
     return {
       action: holding ? ('hold' as const) : ('wait' as const),
@@ -467,7 +458,6 @@ function decideEtf(input: SignalInput, t: TechnicalSnapshot | null) {
   }
   const up = t.close > t.sma120 && t.ret12m > 0
   const down = t.close < t.sma120 && t.ret12m < 0
-  const trend = up ? '趨勢與動能向上' : down ? '跌破 120 日線且 12 個月動能為負' : '趨勢不明'
   const facts = `收盤 ${round2(t.close)}，比 120 日線 ${round2(t.sma120)} ${pct(gap(t.sma120, t.close))}；12 個月報酬 ${pct(t.ret12m)}`
   if (holding) {
     if (down) return { action: 'review' as const, headline: '跌破 120 日線且 12 個月動能為負，檢查是否仍適合持有', reasons: [core, facts, '價格和一年動能同時轉弱，是趨勢反轉的常見訊號'] }
@@ -475,13 +465,6 @@ function decideEtf(input: SignalInput, t: TechnicalSnapshot | null) {
       action: 'hold' as const,
       headline: up ? '趨勢與動能向上，續抱' : '趨勢不明，續抱並照定期定額',
       reasons: [core, facts, up ? '站上 120 日線且一年報酬為正，沒有賣出的理由' : '兩個條件只有一個轉弱，還不到需要複查的程度'],
-    }
-  }
-  if (!thesis.verdict) {
-    return {
-      action: 'wait' as const,
-      headline: `等待：你還沒選結論；目前${trend}`,
-      reasons: [core, facts, '買不買要由你確認投資理由後決定；系統只依你的結論給買賣建議', '下一步：在研究卡的結論選「值得投資」「觀察」或「不投資」'],
     }
   }
   if (up) return { action: 'buy' as const, headline: '站上 120 日線且 12 個月動能為正，可進場', reasons: [core, facts, '價格在中期均線之上、一年報酬為正，順勢進場'] }

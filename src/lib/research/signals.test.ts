@@ -122,9 +122,15 @@ describe('stock entry rules', () => {
   })
 
   it('follows the verdict and the macro stance', () => {
-    expect(run(thesis({ verdict: 'pass' })).action).toBe('avoid')
-    expect(run(thesis({ verdict: undefined })).action).toBe('wait')
-    expect(run(thesis({ verdict: 'watch' })).headline).toContain('值得投資')
+    // The advice is objective: every verdict, or none, gives the same answer.
+    for (const price of [650, 950, 1100, 1700]) {
+      const base = run(thesis({ currentPrice: price }))
+      for (const verdict of ['watch', 'pass', undefined] as const) {
+        const r = run(thesis({ currentPrice: price, verdict }))
+        expect(r.action).toBe(base.action)
+        expect(r.headline).toBe(base.headline)
+      }
+    }
     const headwind = run(thesis(), { macro: macroBad })
     expect(headwind.action).toBe(run(thesis()).action)
     expect(headwind.reasons.some((r) => r.includes('總經逆風'))).toBe(true)
@@ -133,16 +139,20 @@ describe('stock entry rules', () => {
 })
 
 describe('every advice says why', () => {
-  it('explains a wait before the verdict instead of asking to read the check', () => {
-    const inZone = run(thesis({ verdict: undefined }))
-    expect(inZone.action).toBe('wait')
-    expect(inZone.headline).not.toContain('先看完體檢')
-    expect(inZone.headline).toContain('還沒選結論')
-    expect(inZone.headline).toContain('買進區')
-    expect(inZone.reasons.some((r) => r.includes('體檢評等：體質佳'))).toBe(true)
+  it('says why it waits in the buy zone: a weak health check', () => {
+    const weak = { rating: { overall: 'weak', dimensions: [{ label: '品質', tone: 'warn' }, { label: '成長', tone: 'warn' }, { label: '估值', tone: 'good' }] } } as never
+    const zone = run(thesis(), { ev: weak })
+    expect(zone.action).toBe('wait')
+    expect(zone.headline).toContain('已進入買進區')
+    expect(zone.headline).toContain('體檢偏弱')
+    expect(zone.reasons.some((r) => r.includes('未達標：品質、成長'))).toBe(true)
+    expect(zone.reasons.some((r) => r.includes('價值陷阱'))).toBe(true)
+    expect(zone.suggestedShares).toBeNull()
+    expect(run(thesis({ currentPrice: 650 }), { ev: weak }).headline).toContain('強力買進區')
+    // Above the buy zone it waits for the price, as for any card.
     const above = run(thesis({ verdict: undefined, currentPrice: 1100 }))
     expect(above.headline).toContain('9.1%')
-    expect(above.reasons.at(-1)).toContain('下一步')
+    expect(above.headline).not.toContain('結論')
   })
 
   it('names what is missing when it cannot price the card', () => {
@@ -158,8 +168,6 @@ describe('every advice says why', () => {
       run(thesis({ currentPrice: 650 })),
       run(thesis({ currentPrice: 1100 })),
       run(thesis({ currentPrice: 1700 })),
-      run(thesis({ verdict: 'pass', verdictNote: '毛利下滑' } as Partial<StockThesis>)),
-      run(thesis({ verdict: 'watch' })),
       run(thesis({ currentPrice: 2000 }), { holding: held(900) }),
       run(thesis({ currentPrice: 1650 }), { holding: held(900) }),
       run(thesis({ currentPrice: 950 }), { holding: held(900) }),
@@ -167,15 +175,13 @@ describe('every advice says why', () => {
     ]
     expect(new Set(cases.map((c) => c.action))).toEqual(new Set(['buy', 'wait', 'avoid', 'exit', 'trim', 'add', 'hold']))
     for (const c of cases) expect(c.reasons.length, `${c.action}: ${c.headline}`).toBeGreaterThan(0)
-    expect(cases[4].reasons).toContain('你的理由：毛利下滑')
   })
 
   it('gives the trend numbers for every ETF action', () => {
     const etf = (verdict: StockThesis['verdict'], t: Partial<TechnicalSnapshot>) => run(thesis({ kind: 'etf', verdict } as Partial<StockThesis>, t))
     const noVerdict = etf(undefined, {})
-    expect(noVerdict.headline).toContain('還沒選結論')
-    expect(noVerdict.headline).not.toContain('先看完體檢')
-    for (const r of [noVerdict, etf('invest', {}), etf('invest', { close: 850, ret12m: -5 }), etf('invest', { close: 850, ret12m: 5 })]) {
+    expect(noVerdict.action).toBe(etf('invest', {}).action)
+    for (const r of [noVerdict, etf('invest', { close: 850, ret12m: -5 }), etf('invest', { close: 850, ret12m: 5 })]) {
       expect(r.reasons.some((x) => x.includes('120 日線') && x.includes('12 個月報酬'))).toBe(true)
     }
   })
@@ -190,7 +196,8 @@ describe('held position rules', () => {
     expect(run(thesis({ currentPrice: 950 }), { holding: held(900) }).action).toBe('add')
     expect(run(thesis({ currentPrice: 950 }), { holding: held(900, 8) }).action).toBe('hold')
     expect(run(thesis({ currentPrice: 1200 }), { holding: held(900) }).action).toBe('hold')
-    expect(run(thesis({ verdict: 'pass' }), { holding: held(900) }).action).toBe('exit')
+    // Your verdict does not move the advice: a pass at a fair price still holds.
+    expect(run(thesis({ verdict: 'pass', currentPrice: 1200 }), { holding: held(900) }).action).toBe('hold')
   })
 
   it('asks for a review on losses, red flags or a broken long trend', () => {
@@ -221,7 +228,7 @@ describe('ETF rules', () => {
     expect(run(etf({ sma120: 95, ret12m: 10 })).action).toBe('buy')
     expect(run(etf({ sma120: 105, ret12m: -5 })).action).toBe('wait')
     expect(run(etf({ sma120: 105, ret12m: -5 }), { holding: { shares: 1, avgCost: 90, weightPercent: 1 } }).action).toBe('review')
-    expect(run(etf({ sma120: 95, ret12m: 10 }, { verdict: 'pass' })).action).toBe('avoid')
+    expect(run(etf({ sma120: 95, ret12m: 10 }, { verdict: 'pass' })).action).toBe('buy')
     const r = run(etf({ sma120: 95, ret12m: 10 }))
     expect(r.reasons[0]).toContain('定期定額')
     expect(r.suggestedShares).toBeNull()
