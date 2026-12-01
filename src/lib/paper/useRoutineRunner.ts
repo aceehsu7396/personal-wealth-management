@@ -3,7 +3,7 @@ import { useAppStore } from '../storage/appStore'
 import { useJourney } from '../useJourney'
 import { useRegime } from '../market/useRegime'
 import { todayIsoDate } from '../market/twse'
-import { runPaperRoutine, type RoutineProgress, type RoutineResult } from './routine'
+import { routineCounts, runPaperRoutine, type RoutineProgress, type RoutineResult } from './routine'
 import { claimRoutine, releaseRoutine } from './autoRoutine'
 
 // The paper accounts' daily work (closes, then suggestions) with its
@@ -42,7 +42,7 @@ export function useRoutineRunner() {
         onProgress: setProgress,
       })
       setResult(res)
-      setRanAt(new Date().toISOString())
+      if (routineCounts(res)) setRanAt(new Date().toISOString())
     } finally {
       setStep(null)
       releaseRoutine()

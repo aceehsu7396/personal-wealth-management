@@ -1,6 +1,6 @@
 import type { InvestmentPolicy, PaperAccount, PaperFunds, TradingStrategy } from '../storage/schema'
 import type { RegimeContext } from '../market/regime'
-import { fetchLatestTwseBar, isoDaysAgo, TWSE_REQUEST_GAP_MS } from '../market/priceHistory'
+import { fetchLatestTwseBar, fetchTwseBarsSince, isoDaysAgo, TWSE_REQUEST_GAP_MS, type Bar } from '../market/priceHistory'
 import { fetchDataset } from '../research/finmind'
 import { symbolStatus } from '../backtest/engine'
 import { loadChipData, loadPriceData } from '../backtest/data'
@@ -11,19 +11,39 @@ import { poolOf } from './fund'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
-// The latest daily bar from FinMind: OTC (上櫃) and US symbols, and the
-// fallback when TWSE has nothing.
-async function finMindBar(symbol: string, today: string): Promise<Quote | null> {
+// The latest quote, with the bars before it that came after `since`
+// (the sessions a routine missed), oldest first.
+export type FetchedQuote = Quote & { history?: Quote[] }
+
+const DAY_MS = 86400000
+// How far back a missed stretch is replayed (FinMind); TWSE reaches the
+// month before.
+export const CATCH_UP_DAYS = 62
+
+const isoMinus = (today: string, days: number) => new Date(Date.parse(`${today}T00:00:00Z`) - days * DAY_MS).toISOString().slice(0, 10)
+const barQuote = (b: Bar): Quote => ({ price: b.close, date: b.date, open: b.open, high: b.high, low: b.low })
+
+// Bars after `since` (or the latest one) as a quote with its history.
+function withHistory(quotes: Quote[], since?: string): FetchedQuote | null {
+  const after = since ? quotes.filter((q) => q.date > since) : []
+  const list = after.length > 0 ? after : quotes.slice(-1)
+  const last = list.at(-1)
+  if (!last) return null
+  return list.length > 1 ? { ...last, history: list.slice(0, -1) } : last
+}
+
+// Daily bars from FinMind: OTC (上櫃) and US symbols, and the fallback
+// when TWSE has nothing.
+async function finMindBars(symbol: string, today: string, since?: string): Promise<FetchedQuote | null> {
   const [market, code] = symbol.split(':')
-  const start = new Date(Date.parse(`${today}T00:00:00Z`) - 14 * 86400000).toISOString().slice(0, 10)
+  const floor = isoMinus(today, CATCH_UP_DAYS)
+  const start = since ? (since < floor ? floor : since) : isoMinus(today, 14)
   if (market === 'US') {
     const rows = await fetchDataset<{ date: string; Open: number; High: number; Low: number; Close: number }>('USStockPrice', code, start)
-    const r = rows.filter((x) => x.Close > 0).at(-1)
-    return r ? { price: r.Close, date: r.date, open: r.Open, high: r.High, low: r.Low } : null
+    return withHistory(rows.filter((x) => x.Close > 0).map((r) => ({ price: r.Close, date: r.date, open: r.Open, high: r.High, low: r.Low })), since)
   }
   const rows = await fetchDataset<{ date: string; open: number; max: number; min: number; close: number }>('TaiwanStockPrice', code, start)
-  const r = rows.filter((x) => x.close > 0).at(-1)
-  return r ? { price: r.close, date: r.date, open: r.open, high: r.max, low: r.min } : null
+  return withHistory(rows.filter((x) => x.close > 0).map((r) => ({ price: r.close, date: r.date, open: r.open, high: r.max, low: r.min })), since)
 }
 
 // Latest daily bars: listed TW symbols from TWSE, then FinMind for OTC
@@ -36,25 +56,32 @@ export async function fetchQuotes(
   onMiss: (symbol: string) => void = () => {},
   // Each symbol as it starts (undefined) and finishes (the quote or null).
   onQuote: (symbol: string, quote: Quote | null | undefined) => void = () => {},
-): Promise<Record<string, Quote>> {
-  const out: Record<string, Quote> = {}
+  // The last close already applied per symbol: bars after it come back as
+  // the quote's history, to be replayed day by day.
+  since: Record<string, string> = {},
+): Promise<Record<string, FetchedQuote>> {
+  const out: Record<string, FetchedQuote> = {}
   let twse = 0
   for (const symbol of symbols) {
     onStep(`取得 ${formatSymbol(symbol)} 最新收盤價…`)
     onQuote(symbol, undefined)
-    let quote: Quote | null = null
+    let quote: FetchedQuote | null = null
+    const after = since[symbol]
     if (symbol.startsWith('TW:')) {
       if (twse++ > 0) await sleep(TWSE_REQUEST_GAP_MS)
       try {
-        const bar = await fetchLatestTwseBar(symbol.slice(3), today)
-        if (bar) quote = { price: bar.close, date: bar.date, open: bar.open, high: bar.high, low: bar.low }
+        if (after) quote = withHistory((await fetchTwseBarsSince(symbol.slice(3), after, today)).map(barQuote), after)
+        if (!quote) {
+          const bar = await fetchLatestTwseBar(symbol.slice(3), today)
+          if (bar) quote = barQuote(bar)
+        }
       } catch {
         // Fall back to FinMind below.
       }
     }
     if (!quote) {
       try {
-        quote = await finMindBar(symbol, today)
+        quote = await finMindBars(symbol, today, after)
       } catch {
         quote = null
       }
@@ -169,6 +196,49 @@ export interface RoutineResult {
   failed: { name: string; error: unknown }[]
   // Symbols no source had a close for.
   missing: string[]
+  // Symbols that got a close.
+  fetched: number
+  // Missed sessions replayed before the latest one, oldest first.
+  caughtUp: string[]
+}
+
+// One line for the summary when missed sessions were replayed.
+export function caughtUpNote(result: Pick<RoutineResult, 'caughtUp'>): string | null {
+  const d = result.caughtUp
+  if (d.length === 0) return null
+  const range = d.length === 1 ? d[0] : `${d[0]}～${d.at(-1)}`
+  return `補跑了錯過的 ${d.length} 個交易日（${range}）：掛單與停損已依當天價格處理；建議只依最新收盤產生`
+}
+
+// A run that got no close at all (offline just after waking, say) does
+// not count, so the next check tries again.
+export const routineCounts = (result: Pick<RoutineResult, 'fetched' | 'missing'>) => result.fetched > 0 || result.missing.length === 0
+
+// The last close applied for each symbol, over every account.
+export function lastCloses(accounts: PaperAccount[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  const see = (s: string, d?: string) => {
+    if (d && (!out[s] || d > out[s])) out[s] = d
+  }
+  for (const a of accounts) {
+    for (const [s, q] of Object.entries(a.quotes ?? {})) see(s, q.date)
+    for (const p of a.positions) see(p.symbol, p.lastPriceDate)
+  }
+  return out
+}
+
+// The missed sessions before each symbol's latest close, as one quote map
+// per date, oldest first: replayed through updatePrices so orders fill and
+// stops trigger on the day they would have.
+export function missedDays(quotes: Record<string, FetchedQuote>): { date: string; quotes: Record<string, Quote> }[] {
+  const byDate = new Map<string, Record<string, Quote>>()
+  for (const [s, q] of Object.entries(quotes))
+    for (const h of q.history ?? []) {
+      const day = byDate.get(h.date) ?? {}
+      day[s] = h
+      byDate.set(h.date, day)
+    }
+  return [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, q]) => ({ date, quotes: q }))
 }
 
 // The day's paper work in one go: the latest closes for every account,
@@ -176,9 +246,11 @@ export interface RoutineResult {
 // fetched once), then suggestions for the accounts on paper cards. Orders
 // stay with the trader.
 export async function runPaperRoutine(input: RoutineInput, deps: RoutineDeps = defaultDeps): Promise<RoutineResult> {
-  const result: RoutineResult = { done: [], failed: [], missing: [] }
+  const result: RoutineResult = { done: [], failed: [], missing: [], fetched: 0, caughtUp: [] }
+  const since = lastCloses(input.accounts.map((a) => input.latest(a.id)))
+  const caughtUp = new Set<string>()
   const advised = routineAccounts(input.accounts, input.strategies)
-  const fetched: Record<string, Quote> = {}
+  const fetched: Record<string, FetchedQuote> = {}
   const tried = new Set<string>()
   const strategyOf = (account: PaperAccount) => input.strategies.find((s) => s.id === account.strategyId)
   // Every symbol up front, so the panel shows the whole list from the start.
@@ -208,12 +280,24 @@ export async function runPaperRoutine(input: RoutineInput, deps: RoutineDeps = d
       const need = symbols.filter((s) => !tried.has(s))
       Object.assign(
         fetched,
-        await deps.fetchQuotes(need, input.today, step, (s) => result.missing.push(s), (s, q) =>
-          setSymbol(s, q === undefined ? { status: 'fetching' } : q ? { status: 'done', price: q.price, date: q.date } : { status: 'missing' }),
+        await deps.fetchQuotes(
+          need,
+          input.today,
+          step,
+          (s) => result.missing.push(s),
+          (s, q) => setSymbol(s, q === undefined ? { status: 'fetching' } : q ? { status: 'done', price: q.price, date: q.date } : { status: 'missing' }),
+          since,
         ),
       )
       for (const s of need) tried.add(s)
-      const quotes = Object.fromEntries(symbols.filter((s) => fetched[s]).map((s) => [s, fetched[s]]))
+      const mine = Object.fromEntries(symbols.filter((s) => fetched[s]).map((s) => [s, fetched[s]]))
+      // Missed sessions first, one day at a time, each on that day's pool cash.
+      for (const day of missedDays(mine)) {
+        const all = input.accounts.map((a) => input.latest(a.id))
+        input.save(updatePrices(input.latest(account.id), day.quotes, poolOf(all, account.market, input.funds).cash))
+        caughtUp.add(day.date)
+      }
+      const quotes: Record<string, Quote> = Object.fromEntries(Object.entries(mine).map(([s, { history: _, ...q }]) => [s, q]))
       for (const s of symbols) {
         const typed = input.manual?.[s]
         if (!typed) continue
@@ -237,6 +321,8 @@ export async function runPaperRoutine(input: RoutineInput, deps: RoutineDeps = d
       setAccount(account.id, { status: 'failed', note: error instanceof Error ? error.message : String(error) })
     }
   }
+  result.fetched = Object.keys(fetched).length
+  result.caughtUp = [...caughtUp].sort()
   progress.phase = 'finished'
   report()
   return result

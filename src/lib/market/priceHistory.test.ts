@@ -3,6 +3,7 @@ import {
   adjustBars,
   detectSplits,
   fetchTwseSeries,
+  fetchTwseBarsSince,
   loadSeries,
   monthsInRange,
   parseCsvBars,
@@ -116,5 +117,27 @@ describe('fetchTwseSeries', () => {
 
   it('lists the months of a range', () => {
     expect(monthsInRange('2025-11-15', '2026-02-01')).toEqual(['2025-11', '2025-12', '2026-01', '2026-02'])
+  })
+})
+
+describe('fetchTwseBarsSince', () => {
+  const row = (d: string) => [d, '1', '1', '10', '11', '9', '10', '0', '1', '']
+  const fetchJson = vi.fn(async (url: string) => {
+    const month = new URL(url).searchParams.get('date')
+    if (month === '20260901') return { stat: 'OK', data: [row('115/09/28'), row('115/09/29'), row('115/09/30')] }
+    return { stat: 'OK', data: [row('115/10/01'), row('115/10/02')] }
+  })
+  const deps = { fetchJson, sleep: async () => {} }
+
+  it('reaches into last month when the last close was there', async () => {
+    const bars = await fetchTwseBarsSince('2330', '2026-09-28', '2026-10-02', deps)
+    expect(bars.map((b) => b.date)).toEqual(['2026-09-28', '2026-09-29', '2026-09-30', '2026-10-01', '2026-10-02'])
+    expect(fetchJson).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads only this month when the last close is in it', async () => {
+    fetchJson.mockClear()
+    await fetchTwseBarsSince('2330', '2026-10-01', '2026-10-02', deps)
+    expect(fetchJson).toHaveBeenCalledTimes(1)
   })
 })

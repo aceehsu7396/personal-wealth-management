@@ -331,6 +331,26 @@ export function isoDaysAgo(today: string, years: number): string {
 
 // Latest daily bar of a TWSE code (this month, or last month early in a
 // month), unadjusted: paper trades use real prices.
+// This month's bars, and last month's too when `since` is before this
+// month (about 20–40 sessions), oldest first: what a routine missed while
+// the computer slept is everything after `since`.
+export async function fetchTwseBarsSince(code: string, since: string, today: string, deps: FetchDeps = defaultDeps): Promise<Bar[]> {
+  const [y, m] = today.split('-').map(Number)
+  const thisMonth = `${y}-${String(m).padStart(2, '0')}-01`
+  const months = [`${y}${String(m).padStart(2, '0')}01`, m === 1 ? `${y - 1}1201` : `${y}${String(m - 1).padStart(2, '0')}01`]
+  const out: Bar[] = []
+  for (const [i, date] of months.entries()) {
+    if (i > 0) {
+      // This month already reaches back past `since`.
+      if (since >= thisMonth) break
+      await deps.sleep(TWSE_REQUEST_GAP_MS)
+    }
+    const params = new URLSearchParams({ response: 'json', date, stockNo: code })
+    out.push(...parseStockDay(await deps.fetchJson(`${STOCK_DAY}?${params}`)))
+  }
+  return [...new Map(out.filter((b) => b.date <= today).map((b) => [b.date, b])).values()].sort((a, b) => a.date.localeCompare(b.date))
+}
+
 export async function fetchLatestTwseBar(code: string, today: string, deps: FetchDeps = defaultDeps): Promise<Bar | null> {
   const [y, m] = today.split('-').map(Number)
   const months = [`${y}${String(m).padStart(2, '0')}01`, m === 1 ? `${y - 1}1201` : `${y}${String(m - 1).padStart(2, '0')}01`]

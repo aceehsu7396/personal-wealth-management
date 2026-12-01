@@ -1,6 +1,6 @@
 import { useAppStore } from '../../lib/storage/appStore'
 import { describeAiError } from '../../lib/ai/client'
-import { routineAccounts } from '../../lib/paper/routine'
+import { caughtUpNote, routineAccounts } from '../../lib/paper/routine'
 import { useRoutineRunner } from '../../lib/paper/useRoutineRunner'
 import { RoutineProgressPanel } from './RoutineProgressPanel'
 import { AutoRanNote } from './AutoPaperRoutine'
@@ -32,6 +32,7 @@ export function PaperRoutine() {
         </button>
       </div>
       {progress && <RoutineProgressPanel progress={progress} detail={step} compact />}
+      {result && caughtUpNote(result) && <p className="mt-2 text-right text-xs text-gray-700 dark:text-gray-300">{caughtUpNote(result)}</p>}
       {result && result.failed.length > 0 && (
         <p className="mt-2 text-right text-xs text-red-700 dark:text-red-400">{result.failed.map((f) => `${f.name} 失敗：${describeAiError(f.error)}`).join('；')}</p>
       )}
