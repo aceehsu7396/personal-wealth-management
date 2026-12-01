@@ -4,7 +4,7 @@ import { useAppStore } from '../storage/appStore'
 import { STARTER_STRATEGIES } from './starterStrategies'
 import { DEFAULT_COMPARE_SET } from './compare'
 import { STRATEGY_TEMPLATES, defaultParams, resolveParams } from './templates'
-import { WEEKLY_TEMPLATES } from './weekly'
+import { WEEKLY_TEMPLATES, cadenceOf } from './weekly'
 
 // The template library (handbook 10 §6.5): the starter strategies and the
 // comparison set in one list the trader maintains. A comparison runs the
@@ -139,4 +139,25 @@ export function withCompareSet(library: LibraryTemplate[], entries: CompareEntry
   })
   const added = entries.filter((e) => !library.some((t) => t.id === e.key) && !off.includes(e.key)).map((e) => fromEntry(e))
   return [...updated, ...added]
+}
+
+// The filter row over the library: built-in templates by how they trade,
+// and the trader's own apart.
+export type LibraryCategory = 'daily' | 'weekly' | 'benchmark' | 'discretionary' | 'mine'
+
+export const LIBRARY_CATEGORY_LABELS: Record<LibraryCategory, string> = {
+  daily: '日線訊號',
+  weekly: '週線',
+  benchmark: '基準',
+  discretionary: '主觀判斷',
+  mine: '我新增的',
+}
+
+export const LIBRARY_CATEGORIES: LibraryCategory[] = ['daily', 'weekly', 'benchmark', 'discretionary', 'mine']
+
+export function libraryCategory(t: Pick<LibraryTemplate, 'builtIn' | 'role' | 'template' | 'cadence'>): LibraryCategory {
+  if (!t.builtIn) return 'mine'
+  if (t.role === 'benchmark') return 'benchmark'
+  if (t.template === 'discretionary') return 'discretionary'
+  return cadenceOf(t.template, t.cadence) === 'weekly' ? 'weekly' : 'daily'
 }

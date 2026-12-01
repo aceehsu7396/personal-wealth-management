@@ -4,6 +4,7 @@ import { useAppStore } from '../../lib/storage/appStore'
 import type { BacktestRun } from '../../lib/storage/schema'
 import { backtestPasses } from '../../lib/calculations/strategyProgress'
 import { groupCards, symbolLabel, symbolNames } from '../../lib/backtest/cardGroups'
+import { SegmentedFilter, ShowMore } from '../ui'
 
 const thClass = 'py-2 pr-3 text-left text-xs font-medium whitespace-nowrap text-gray-500 dark:text-gray-400'
 const tdClass = 'py-1.5 pr-3 align-top whitespace-nowrap text-gray-700 dark:text-gray-300'
@@ -20,7 +21,7 @@ interface Line {
 // card with its latest run, earlier runs on request. The group of the
 // symbols being compared opens first.
 export function RunRecords({ symbols }: { symbols: string[] }) {
-  const runs = useAppStore((s) => s.backtestRuns)
+  const allRuns = useAppStore((s) => s.backtestRuns)
   const strategies = useAppStore((s) => s.tradingStrategies)
   const accounts = useAppStore((s) => s.paperAccounts)
   const watchlist = useAppStore((s) => s.watchlist)
@@ -29,6 +30,13 @@ export function RunRecords({ symbols }: { symbols: string[] }) {
   const removeBacktestRun = useAppStore((s) => s.removeBacktestRun)
   const [toggled, setToggled] = useState<Record<string, boolean>>({})
   const [history, setHistory] = useState<string[]>([])
+  // Your own runs apart from the daily automatic research, which keeps one
+  // per card and so outnumbers them; null until picked.
+  const [source, setSource] = useState<'mine' | 'auto' | null>(null)
+  const autoCount = allRuns.filter((r) => r.auto).length
+  const mineCount = allRuns.length - autoCount
+  const currentSource = source ?? (mineCount > 0 || autoCount === 0 ? 'mine' : 'auto')
+  const runs = allRuns.filter((r) => (currentSource === 'auto') === Boolean(r.auto))
 
   const names = useMemo(() => symbolNames({ watchlist, stockTheses: theses, paperAccounts: accounts, holdings }), [watchlist, theses, accounts, holdings])
   const byCard = (id: string) => runs.filter((r) => r.strategyId === id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -40,9 +48,11 @@ export function RunRecords({ symbols }: { symbols: string[] }) {
   // Runs whose card is gone or never existed, by their own symbols.
   const loose = runs.filter((r) => !r.strategyId || !strategies.some((s) => s.id === r.strategyId)).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
   if (loose.length > 0) groups.push({ key: 'loose', label: '未連結策略卡', lines: loose.map((r) => ({ key: r.id, name: `${r.label}（${symbolLabel(r.symbols, names)}）`, runs: [r] })) })
-  if (groups.length === 0) return null
+  if (allRuns.length === 0) return null
 
   const current = [...symbols].sort().join(',')
+  // The symbols being compared come first.
+  groups.sort((a, b) => Number(b.key === current) - Number(a.key === current))
   const isOpen = (key: string) => toggled[key] ?? (groups.length <= 3 || key === current)
   const runCells = (r: BacktestRun) => (
     <>
@@ -64,10 +74,22 @@ export function RunRecords({ symbols }: { symbols: string[] }) {
 
   return (
     <div className="mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800">
-      <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">回測紀錄（{runs.length}）</h2>
+      <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">回測紀錄（{allRuns.length}）</h2>
       <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">依標的分組，每張策略卡一行、顯示最新一次；策略卡要有一筆通過，才能進虛擬交易與實單（行動路線 4.2）。</p>
+      <div className="mt-3">
+        <SegmentedFilter
+          label="回測紀錄來源"
+          value={currentSource}
+          onChange={setSource}
+          options={[
+            { id: 'mine', label: '我的回測', count: mineCount },
+            { id: 'auto', label: '每日自動研究', count: autoCount },
+          ]}
+        />
+      </div>
+      {groups.length === 0 && <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">這一類還沒有回測紀錄。</p>}
       <div className="mt-3 space-y-2">
-        {groups.map((g) => {
+        <ShowMore key={currentSource} items={groups} limit={5} unit="個標的" render={(shownGroups) => shownGroups.map((g) => {
           const open = isOpen(g.key)
           const count = g.lines.reduce((n, l) => n + l.runs.length, 0)
           return (
@@ -140,7 +162,7 @@ export function RunRecords({ symbols }: { symbols: string[] }) {
               )}
             </section>
           )
-        })}
+        })} />
       </div>
     </div>
   )

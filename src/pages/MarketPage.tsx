@@ -20,17 +20,17 @@ export function MarketPage() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
-      <PageHeader title="市場" summary="現在是什麼局勢、這個局勢下怎麼交易；下方是每日大盤與每月的總經三支柱檢視。局勢只調整部位與進場方式，不決定個股進出。" />
+      <PageHeader title="市場" summary="現在是什麼局勢、這個局勢下怎麼交易；下方是每日大盤、近期事件與每月的總經三支柱檢視；歷史與外部觀點預設收合。局勢只調整部位與進場方式，不決定個股進出。" />
 
       <div className="mt-6">
         <RegimeCard />
       </div>
 
+      <DailyMarketPanel />
+
       <div className="mt-6">
         <EventCalendarCard />
       </div>
-
-      <DailyMarketPanel />
 
       <MacroPanel />
     </div>

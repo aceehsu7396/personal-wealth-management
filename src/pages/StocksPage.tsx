@@ -19,17 +19,16 @@ import { buyDistanceOf } from '../lib/research/signals'
 import { ActionBadge } from '../components/research/SignalPanel'
 import { todayIsoDate } from '../lib/market/twse'
 import { describeAiError } from '../lib/ai/client'
-import { PriceZoneBadge } from '../components/ThesisEvaluationView'
 import { usePriceAutoRefresh } from '../lib/market/usePriceAutoRefresh'
 import { StatCard } from '../components/StatCard'
 import { IndustryAnalysisPanel } from '../components/research/IndustryAnalysisPanel'
 import type { ThesisStatus } from '../lib/storage/schema'
 import { inputClass } from '../components/forms/FormField'
-import { ListGroup } from '../components/research/ListGroup'
 import { fetchDailyResearch, runSummary, type DailyRun } from '../lib/research/dailyResearch'
 import { useActiveEtf } from '../lib/research/useActiveEtf'
 import { CHANGE_LABELS, stockActivity } from '../lib/research/activeEtf'
-import { actionGroupOf, groupItems, matchesQuery, openByDefault } from '../lib/research/actionGroups'
+import { actionGroupOf, defaultSegment, groupItems, matchesQuery, SEGMENT_LABELS, SEGMENTS, segmentOf, type ActionSegment } from '../lib/research/actionGroups'
+import { SegmentedFilter, ShowMore } from '../components/ui'
 
 const cardClass =
   'mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800'
@@ -177,9 +176,14 @@ export function StocksPage() {
   }, [imported])
   const [query, setQuery] = useState('')
   const [openRows, setOpenRows] = useState<string[]>([])
-  const [toggled, setToggled] = useState<Record<string, boolean>>({})
+  // null until picked: the list opens on the most urgent segment with names.
+  const [segment, setSegment] = useState<ActionSegment | 'all' | null>(null)
   const shown = evaluated.filter(({ thesis: t }) => matchesQuery(query, [t.ticker, t.name, t.sector, t.autoOrigin ? `每日自動研究・${t.autoOrigin.screen}` : undefined]))
   const groups = groupItems(shown, ({ thesis: t, signals }) => actionGroupOf(signals?.action ?? null, t.status === 'exited'))
+  const searching = query.trim() !== ''
+  const current: ActionSegment | 'all' = searching ? 'all' : (segment ?? defaultSegment(groups))
+  const visibleGroups = groups.filter((g) => current === 'all' || segmentOf(g.key) === current)
+  const countOf = (s: ActionSegment) => groups.filter((g) => segmentOf(g.key) === s).reduce((n, g) => n + g.items.length, 0)
   const toggleRow = (id: string) => setOpenRows((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]))
   const muted = 'text-xs text-gray-600 dark:text-gray-400'
 
@@ -195,7 +199,7 @@ export function StocksPage() {
             {open ? '▾' : '▸'} {t.ticker} {t.name}
           </button>
           {signals && <ActionBadge action={signals.action} title={signals.headline} />}
-          {distance && distance.label !== '—' && (
+          {distance && distance.label !== '—' && !distance.repeatsAction && (
             <span className={`text-xs whitespace-nowrap ${distance.rank === 0 ? 'font-medium text-indigo-700 dark:text-indigo-400' : 'text-gray-700 dark:text-gray-300'}`}>{distance.label}</span>
           )}
           <span className="text-xs whitespace-nowrap text-gray-700 dark:text-gray-300">
@@ -249,9 +253,6 @@ export function StocksPage() {
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <span className={muted}>
                 本益比位置：{t.auto?.stock?.valuation.pe?.percentile != null ? `第 ${t.auto.stock.valuation.pe.percentile} 百分位` : '—'}
-              </span>
-              <span className={`flex items-center gap-1 ${muted}`}>
-                價位：{t.kind === 'etf' || !t.auto ? '—' : <PriceZoneBadge zone={e.priceZone} />}
               </span>
             </div>
             {t.verdictNote && <p className={muted}>結論備註：{t.verdictNote}</p>}
@@ -476,15 +477,32 @@ export function StocksPage() {
         ) : groups.length === 0 ? (
           <p className="mt-4 text-sm text-gray-500 dark:text-gray-400">沒有符合的研究卡。</p>
         ) : (
-          <div className="mt-3 space-y-2">
-            {groups.map((g) => {
-              const open = toggled[g.key] ?? openByDefault(g.key, shown.length, query.trim() !== '')
-              return (
-                <ListGroup key={g.key} label={g.label} count={g.items.length} open={open} onToggle={() => setToggled((t) => ({ ...t, [g.key]: !open }))}>
-                  {g.items.map(cardRow)}
-                </ListGroup>
-              )
-            })}
+          <div className="mt-3 space-y-4">
+            <SegmentedFilter
+              label="依建議篩選研究卡"
+              value={current}
+              onChange={(v) => {
+                setSegment(v)
+                setQuery('')
+              }}
+              options={[
+                ...SEGMENTS.map((id) => ({ id: id as ActionSegment | 'all', label: SEGMENT_LABELS[id], count: countOf(id) })),
+                { id: 'all' as const, label: '全部', count: shown.length },
+              ]}
+            />
+            {visibleGroups.length === 0 && <p className="text-sm text-gray-500 dark:text-gray-400">這一類目前沒有研究卡。</p>}
+            {visibleGroups.map((g) => (
+              <section key={g.key}>
+                {/* One heading per group when a segment holds several (其他, 全部). */}
+                {visibleGroups.length > 1 && (
+                  <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                    {g.label}
+                    <span className="ml-2 text-xs font-normal text-gray-600 dark:text-gray-400">{g.items.length} 檔</span>
+                  </h3>
+                )}
+                <ShowMore key={`${current}-${g.key}`} items={g.items} unit="檔" render={(items) => <ul>{items.map(cardRow)}</ul>} />
+              </section>
+            ))}
           </div>
         )}
         <p className="mt-4 text-xs text-gray-500 dark:text-gray-400">

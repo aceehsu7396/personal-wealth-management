@@ -274,17 +274,17 @@ describe('buy distance', () => {
   })
 
   it('reads how far a stock still has to fall to its first batch', () => {
-    expect(buyDistanceOf(report('wait', [level('batch1', -8.26), level('batch3', -20)]), false)).toEqual({ label: '再跌 8.3%', rank: 8.26, inZone: false })
-    expect(buyDistanceOf(report('buy', [level('batch1', 0), level('batch3', -12)]), false)).toEqual({ label: '已進入買進區', rank: 0, inZone: true })
+    expect(buyDistanceOf(report('wait', [level('batch1', -8.26), level('batch3', -20)]), false)).toEqual({ label: '再跌 8.3%', rank: 8.26, inZone: false, repeatsAction: false })
+    expect(buyDistanceOf(report('buy', [level('batch1', 0), level('batch3', -12)]), false)).toEqual({ label: '已進入買進區', rank: 0, inZone: true, repeatsAction: true })
     expect(buyDistanceOf(report('buy', [level('batch1', 30), level('batch3', 2)]), false).label).toBe('強力買進區')
     // In the zone but the verdict is still 觀察: shown, not a reminder.
-    expect(buyDistanceOf(report('wait', [level('batch1', 3)]), false)).toMatchObject({ rank: 0, inZone: false })
+    expect(buyDistanceOf(report('wait', [level('batch1', 3)]), false)).toMatchObject({ label: '已進入買進區', rank: 0, inZone: false, repeatsAction: false })
   })
 
   it('handles held positions, ETFs and missing data', () => {
-    expect(buyDistanceOf(report('add', [level('batch1', 1)]), false)).toEqual({ label: '可加碼', rank: 0, inZone: true })
-    expect(buyDistanceOf(report('trim', [level('batch1', -40)]), false)).toMatchObject({ label: '減碼', inZone: false })
-    expect(buyDistanceOf(report('buy'), true)).toEqual({ label: '趨勢轉強，可進場', rank: 0, inZone: true })
+    expect(buyDistanceOf(report('add', [level('batch1', 1)]), false)).toEqual({ label: '可加碼', rank: 0, inZone: true, repeatsAction: true })
+    expect(buyDistanceOf(report('trim', [level('batch1', -40)]), false)).toMatchObject({ label: '減碼', inZone: false, repeatsAction: true })
+    expect(buyDistanceOf(report('buy'), true)).toEqual({ label: '趨勢轉強，可進場', rank: 0, inZone: true, repeatsAction: true })
     expect(buyDistanceOf(report('wait'), true).rank).toBe(50)
     const missing = buyDistanceOf(report('wait'), false)
     expect(missing.label).toBe('—')

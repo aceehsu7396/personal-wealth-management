@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { SortableTh } from '../SortableTh'
 import { nextSort, sortRows, type SortState, type SortValue } from '../../lib/sortRows'
 
@@ -19,12 +19,15 @@ export function DataTable<T>({
   rowKey,
   limit = 10,
   empty = '沒有資料。',
+  expanded,
 }: {
   rows: T[]
   columns: Column<T>[]
   rowKey: (row: T) => string
   limit?: number
   empty?: string
+  // Content opened under a row (its details), or null when closed.
+  expanded?: (row: T) => React.ReactNode | null
 }) {
   const [sort, setSort] = useState<SortState<string> | null>(null)
   const [all, setAll] = useState(false)
@@ -58,15 +61,27 @@ export function DataTable<T>({
             </tr>
           </thead>
           <tbody>
-            {shown.map((r) => (
-              <tr key={rowKey(r)} className="border-b border-gray-100 last:border-0 dark:border-gray-700">
-                {columns.map((c) => (
-                  <td key={c.key} className={`py-2 pr-4 text-gray-700 dark:text-gray-300 ${c.numeric ? 'text-right tabular-nums' : ''}`}>
-                    {c.render(r)}
-                  </td>
-                ))}
-              </tr>
-            ))}
+            {shown.map((r) => {
+              const more = expanded?.(r)
+              return (
+                <Fragment key={rowKey(r)}>
+                  <tr className="border-b border-gray-100 last:border-0 dark:border-gray-700">
+                    {columns.map((c) => (
+                      <td key={c.key} className={`py-2 pr-4 text-gray-700 dark:text-gray-300 ${c.numeric ? 'text-right tabular-nums' : ''}`}>
+                        {c.render(r)}
+                      </td>
+                    ))}
+                  </tr>
+                  {more && (
+                    <tr className="border-b border-gray-100 last:border-0 dark:border-gray-700">
+                      <td colSpan={columns.length} className="pt-1 pb-3 pr-4">
+                        {more}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              )
+            })}
           </tbody>
         </table>
       </div>

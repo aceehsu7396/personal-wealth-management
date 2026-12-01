@@ -3,7 +3,7 @@ import type { Bar } from '../market/priceHistory'
 import type { PaperAccount, TradingStrategy } from '../storage/schema'
 import { createDefaultInvestmentPolicy } from '../storage/schema'
 import { symbolStatus } from '../backtest/engine'
-import { adviceSummary, assistantItems, blocked, executionOf, explainItem, orderChecks, paperScanItems, paperShares, priceLevels, resolveItem, sleeveOf, stopWidth, weeklyReview, withSnapshot } from './assistant'
+import { adviceAnchor, adviceSummary, symbolAdvice, assistantItems, blocked, executionOf, explainItem, orderChecks, paperScanItems, paperShares, priceLevels, resolveItem, sleeveOf, stopWidth, weeklyReview, withSnapshot } from './assistant'
 
 function weekdays(n: number, from = '2024-01-01'): string[] {
   const out: string[] = []
@@ -283,5 +283,25 @@ describe('the trading capital (all paper accounts)', () => {
     const risky = other('b', 0, [pos(12_000, 100, 90)])
     const checks = orderChecks({ ...base, shares: 1500, account: small, accounts: [small, risky] })
     expect(checks.find((c) => c.text.includes('未平倉'))?.passed).toBe(false)
+  })
+})
+
+describe('symbolAdvice', () => {
+  const item = { symbol: 'TW:2330', kind: 'wait' as const, date: '2026-11-30', close: 1000, reading: '收盤在 20 日線下', basis: [], outcome: 'pending' as const, levels: { entry: { above: 1050 } } }
+  it('reads one symbol from the latest snapshot', () => {
+    expect(symbolAdvice(account(), 'TW:2330')).toEqual({ status: 'none' })
+    const a = withSnapshot(account(), [item], '2026-11-30T14:40:00Z')
+    expect(symbolAdvice(a, 'TW:2317')).toEqual({ status: 'missing', date: '2026-11-30' })
+    const r = symbolAdvice(a, 'TW:2330')
+    expect(r.status).toBe('ok')
+    if (r.status !== 'ok') return
+    expect(r.kind).toBe('觀望')
+    expect(r.action).toBe('觀望 2330')
+    expect(r.reading).toBe('收盤在 20 日線下')
+    expect(r.entry).toContain('1050')
+  })
+
+  it('makes an anchor id safe for the page', () => {
+    expect(adviceAnchor('a1', 'TW:2330')).toBe('advice-a1-TW-2330')
   })
 })

@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { cardFromTemplate, restoreBuiltIns, useLibrary } from '../lib/backtest/library'
+import { cardFromTemplate, LIBRARY_CATEGORIES, LIBRARY_CATEGORY_LABELS, libraryCategory, restoreBuiltIns, useLibrary, type LibraryCategory } from '../lib/backtest/library'
 import { findDuplicate } from '../lib/backtest/cardGroups'
 import { StrategyCardList } from '../components/strategy/StrategyCardList'
 import { SimGuide } from '../components/SimGuide'
 import { useAppStore } from '../lib/storage/appStore'
 import { STRATEGY_TEMPLATES, formatSymbol, parseSymbolList, resolveParams } from '../lib/backtest/templates'
 import { PAPER_RULES, WEEKLY_PAPER_RULES } from '../lib/calculations/strategyProgress'
-import { cadenceOf } from '../lib/backtest/weekly'
-import { PageHeader, primaryButton } from '../components/ui'
+import { Disclosure, PageHeader, primaryButton, SegmentedFilter } from '../components/ui'
 import { StrategyForm, type StrategyFormValues, type TemplateFormValues } from '../components/forms/StrategyForm'
 import { StrategyTemplateSchema, type LibraryTemplate } from '../lib/storage/schema'
 
@@ -60,6 +59,11 @@ export function StrategiesPage() {
   const [pendingLibDelete, setPendingLibDelete] = useState<string | null>(null)
   const { library, save: saveLibrary } = useLibrary()
   const inCompare = library.filter((t) => t.inCompare).length
+  // null until picked: 日線訊號, or the first category that has templates.
+  const [category, setCategory] = useState<LibraryCategory | 'all' | null>(null)
+  const countOf = (c: LibraryCategory) => library.filter((t) => libraryCategory(t) === c).length
+  const currentCategory = category ?? LIBRARY_CATEGORIES.find((c) => countOf(c) > 0) ?? 'all'
+  const shownLibrary = currentCategory === 'all' ? library : library.filter((t) => libraryCategory(t) === currentCategory)
   const missingBuiltIns = restoreBuiltIns(library).length - library.length
   const editingStrategy = editing && editing !== 'new' ? strategies.find((s) => s.id === editing) : undefined
 
@@ -163,8 +167,18 @@ export function StrategiesPage() {
           </div>
         )}
         {libraryOpen && (
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {library.map((t) => {
+          <div className="mt-4">
+            <SegmentedFilter
+              label="範本分類"
+              value={currentCategory}
+              onChange={setCategory}
+              options={[
+                ...LIBRARY_CATEGORIES.filter((c) => c !== 'mine' || countOf(c) > 0).map((id) => ({ id: id as LibraryCategory | 'all', label: LIBRARY_CATEGORY_LABELS[id], count: countOf(id) })),
+                { id: 'all' as const, label: '全部', count: library.length },
+              ]}
+            />
+            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {shownLibrary.map((t) => {
               const def = STRATEGY_TEMPLATES[t.template]
               const applied = strategies.some((s) => s.name === t.name)
               return (
@@ -178,15 +192,7 @@ export function StrategiesPage() {
                       </label>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    {def.label}（{def.origin}）{cadenceOf(t.template, t.cadence) === 'weekly' ? '・每週判斷' : ''}{t.symbols.length > 0 ? `・${t.symbols.map(formatSymbol).join('、')}` : '・標的不限'}
-                  </p>
-                  {def.params.length > 0 && (
-                    <p className="text-xs text-gray-500 dark:text-gray-400">{def.params.map((x) => `${x.label} ${resolveParams(t.template, t.params)[x.key]}`).join('｜')}</p>
-                  )}
-                  <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">{t.edge}</p>
-                  {t.suits && <p className="mt-2 text-xs text-gray-600 dark:text-gray-400">適合：{t.suits}</p>}
-                  {t.risk && <p className="text-xs text-orange-700 dark:text-orange-400">風險：{t.risk}</p>}
+                  <p className="mt-1 text-sm text-gray-700 dark:text-gray-300">{t.edge}</p>
                   <div className="mt-auto flex flex-wrap items-center gap-3 pt-3">
                     {t.symbols.length > 0 || !def.backtestable ? (
                       <>
@@ -204,37 +210,52 @@ export function StrategiesPage() {
                         </button>
                       </>
                     ) : (
-                      <span className="text-xs text-gray-500 dark:text-gray-400">在比較與回測輸入標的後，從結果「建立策略卡」</span>
+                      <span className="text-xs text-gray-600 dark:text-gray-400">在比較與回測輸入標的後，從結果「建立策略卡」</span>
                     )}
-                    <button type="button" onClick={() => setLibEditing(t.id)} className={linkClass}>
-                      編輯
-                    </button>
-                    {pendingLibDelete === t.id ? (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            saveLibrary(library.filter((x) => x.id !== t.id))
-                            setPendingLibDelete(null)
-                          }}
-                          className="text-xs font-medium text-red-600 hover:underline dark:text-red-400"
-                        >
-                          確定刪除
-                        </button>
-                        <button type="button" onClick={() => setPendingLibDelete(null)} className="text-xs text-gray-500 hover:underline">
-                          取消
-                        </button>
-                      </>
-                    ) : (
-                      <button type="button" onClick={() => setPendingLibDelete(t.id)} className="text-xs font-medium text-gray-500 hover:underline dark:text-gray-400">
-                        刪除
-                      </button>
-                    )}
-                    {!def.backtestable && <span className="text-xs text-gray-600 dark:text-gray-400">無法自動回測，套用後直接用虛擬帳戶練習</span>}
                   </div>
+                  <Disclosure summary="細節與管理">
+                    <div className="space-y-1 text-xs">
+                      <p className="text-gray-600 dark:text-gray-400">
+                        {def.label}（{def.origin}）{libraryCategory(t) === 'weekly' ? '・每週判斷' : ''}{t.symbols.length > 0 ? `・${t.symbols.map(formatSymbol).join('、')}` : '・標的不限'}
+                      </p>
+                      {def.params.length > 0 && (
+                        <p className="text-gray-600 dark:text-gray-400">{def.params.map((x) => `${x.label} ${resolveParams(t.template, t.params)[x.key]}`).join('｜')}</p>
+                      )}
+                      {t.suits && <p className="text-gray-600 dark:text-gray-400">適合：{t.suits}</p>}
+                      {t.risk && <p className="text-orange-700 dark:text-orange-400">風險：{t.risk}</p>}
+                      {!def.backtestable && <p className="text-gray-600 dark:text-gray-400">無法自動回測，套用後直接用虛擬帳戶練習。</p>}
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
+                        <button type="button" onClick={() => setLibEditing(t.id)} className={linkClass}>
+                          編輯
+                        </button>
+                        {pendingLibDelete === t.id ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                saveLibrary(library.filter((x) => x.id !== t.id))
+                                setPendingLibDelete(null)
+                              }}
+                              className="text-xs font-medium text-red-600 hover:underline dark:text-red-400"
+                            >
+                              確定刪除
+                            </button>
+                            <button type="button" onClick={() => setPendingLibDelete(null)} className="text-xs text-gray-600 hover:underline dark:text-gray-400">
+                              取消
+                            </button>
+                          </>
+                        ) : (
+                          <button type="button" onClick={() => setPendingLibDelete(t.id)} className="text-xs font-medium text-gray-600 hover:underline dark:text-gray-400">
+                            刪除
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </Disclosure>
                 </div>
               )
             })}
+            </div>
           </div>
         )}
       </div>

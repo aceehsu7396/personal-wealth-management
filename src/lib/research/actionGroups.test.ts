@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { actionGroupOf, groupItems, matchesQuery, openByDefault } from './actionGroups'
+import { actionGroupOf, defaultSegment, groupItems, matchesQuery, openByDefault, segmentOf } from './actionGroups'
 
 describe('action groups', () => {
   it('sorts actions into groups', () => {
@@ -36,5 +36,14 @@ describe('action groups', () => {
     expect(matchesQuery('tsm', ['2330', 'TSMC'])).toBe(true)
     expect(matchesQuery('半導', ['2330', undefined, '半導體業'])).toBe(true)
     expect(matchesQuery('2317', ['2330'])).toBe(false)
+  })
+
+  it('folds the quiet groups into 其他 and opens on the most urgent segment', () => {
+    expect(['act', 'enter', 'wait', 'hold', 'avoid', 'unchecked', 'nocard', 'exited'].map((k) => segmentOf(k as never))).toEqual([
+      'act', 'enter', 'wait', 'hold', 'other', 'other', 'other', 'other',
+    ])
+    expect(defaultSegment([{ key: 'hold', items: [1] }, { key: 'wait', items: [1] }])).toBe('wait')
+    expect(defaultSegment([{ key: 'exited', items: [1] }])).toBe('other')
+    expect(defaultSegment([])).toBe('act')
   })
 })

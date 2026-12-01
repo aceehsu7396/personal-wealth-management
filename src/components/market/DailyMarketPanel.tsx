@@ -5,7 +5,7 @@ import { TREND_LABELS, TREND_TONE, flowSums, marginChange, marketSummary, vixBan
 import { useDailyMarket, type DailyMarket } from '../../lib/market/useDailyMarket'
 import { IndexChart } from './IndexChart'
 import { FuturesChart } from './FuturesChart'
-import { FUTURES_NAME, nightLine, nightReading, type NightReading } from '../../lib/market/futures'
+import { FUTURES_NAME, nightReading, type NightReading } from '../../lib/market/futures'
 
 // The chart shows an index, or 台指期 day and night sessions.
 type ChartKey = IndexKey | 'FUTURES'
@@ -121,21 +121,15 @@ const MARKET_KEYS: Record<IndexMarket, IndexKey[]> = {
 
 function MarketColumn({ market, m, selected, onSelect }: { market: IndexMarket; m: DailyMarket; selected: ChartKey; onSelect: (k: ChartKey) => void }) {
   const data = m.data!
-  const lines = marketSummary(market, { trends: m.trends, breadth: data.breadth, flows: data.flows, margin: data.margin, usBreadth: m.usBreadth })
+  const conclusion = marketSummary(market, m.trends)
   const night = market === 'TW' ? nightReading(data.futures, data.series.TAIEX ?? []) : null
-  // The night session reads right after the index line.
-  if (night) lines.splice(1, 0, nightLine(night))
   return (
     <div className="rounded-lg border border-gray-200 p-4 dark:border-gray-700">
       <div className="flex items-baseline justify-between">
         <h3 className="font-semibold text-gray-900 dark:text-gray-100">{market === 'TW' ? '台股' : '美股'}</h3>
         <span className="text-xs text-gray-600 dark:text-gray-400">最新交易日 {m.trends[MARKET_KEYS[market][0]]?.date ?? '—'}</span>
       </div>
-      <ul className="mt-2 space-y-1 text-sm text-gray-700 dark:text-gray-300">
-        {lines.map((l) => (
-          <li key={l}>{l}</li>
-        ))}
-      </ul>
+      <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">{conclusion}</p>
       <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-3">
         {MARKET_KEYS[market].map((k) => {
           const t = m.trends[k]

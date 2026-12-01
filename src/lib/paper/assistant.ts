@@ -539,3 +539,24 @@ export function priceLevels(item: AssistantItem, account: PaperAccount): PriceLe
         : [stopText, !sameLine && strategyExit ? `持有後：${strategyExit}` : ''].filter(Boolean).join('・') || '—'
   return { entry, exit }
 }
+
+// Where one symbol's suggestion sits in the assistant, so a click on the
+// symbol elsewhere on the page can scroll to it.
+export const adviceAnchor = (accountId: string, symbol: string) => `advice-${accountId}-${symbol.replace(/[^A-Za-z0-9]/g, '-')}`
+
+export type SymbolAdvice =
+  | { status: 'none' }
+  | { status: 'missing'; date: string }
+  | { status: 'ok'; date: string; item: AssistantItem; kind: string; action: string; todo: string; reading: string; entry: string; exit: string }
+
+// Today's suggestion for one symbol, read from the account's latest
+// snapshot: what to do, why, and the prices that would change it.
+export function symbolAdvice(account: PaperAccount, symbol: string, accounts?: PaperAccount[], funds?: PaperFunds): SymbolAdvice {
+  const snap = account.assistant
+  if (!snap) return { status: 'none' }
+  const item = snap.items.find((i) => i.symbol === symbol)
+  if (!item) return { status: 'missing', date: snap.date }
+  const ex = explainItem(item, account, accounts, funds)
+  const lv = priceLevels(item, account)
+  return { status: 'ok', date: snap.date, item, kind: ASSISTANT_KIND_LABELS[item.kind], action: ex.action, todo: ex.todo, reading: item.reading, entry: lv.entry, exit: lv.exit }
+}

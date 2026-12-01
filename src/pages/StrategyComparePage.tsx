@@ -30,7 +30,7 @@ import { CompareChart } from '../components/charts/CompareChart'
 import { Field, inputClass } from '../components/forms/FormField'
 import { SimGuide } from '../components/SimGuide'
 import { Term } from '../components/Term'
-import { Badge, Disclosure, PageHeader, primaryButton, secondaryButton } from '../components/ui'
+import { Badge, Disclosure, PageHeader, primaryButton, secondaryButton, ShowMore } from '../components/ui'
 
 const cardClass = 'mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800'
 const thClass = 'py-2 pr-3 text-left text-xs font-medium whitespace-nowrap text-gray-500 dark:text-gray-400'
@@ -712,14 +712,19 @@ function ComparePage() {
 
       {forSymbol.length > 1 && (
         <div className={cardClass}>
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">這組標的的比較紀錄</h2>
-          <ul className="mt-2 space-y-1 text-sm text-gray-700 dark:text-gray-300">
-            {[...forSymbol].reverse().map((c) => (
-              <li key={c.id}>
-                {c.createdAt.slice(0, 10)}・{c.auto ? '每日自動研究' : c.round === 0 ? '預設' : `調整 ${c.round}`}：{c.summary.headline}
-              </li>
-            ))}
-          </ul>
+          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">這組標的的比較紀錄（{forSymbol.length}）</h2>
+          <ShowMore
+            items={[...forSymbol].reverse()}
+            render={(shown) => (
+              <ul className="mt-2 space-y-1 text-sm text-gray-700 dark:text-gray-300">
+                {shown.map((c) => (
+                  <li key={c.id}>
+                    {c.createdAt.slice(0, 10)}・{c.auto ? '每日自動研究' : c.round === 0 ? '預設' : `調整 ${c.round}`}：{c.summary.headline}
+                  </li>
+                ))}
+              </ul>
+            )}
+          />
         </div>
       )}
 

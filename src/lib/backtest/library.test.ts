@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_COMPARE_SET } from './compare'
 import { STARTER_STRATEGIES } from './starterStrategies'
-import { builtInLibrary, cardFromTemplate, compareEntriesOf, defaultLibrary, restoreBuiltIns, WEEKLY_COMPARE_SET, withCompareSet } from './library'
+import { builtInLibrary, libraryCategory, cardFromTemplate, compareEntriesOf, defaultLibrary, restoreBuiltIns, WEEKLY_COMPARE_SET, withCompareSet } from './library'
 
 describe('template library', () => {
   it('merges the starters and the comparison set, keeping comparison keys', () => {
@@ -55,5 +55,14 @@ describe('withCompareSet', () => {
     expect(next.find((t) => t.id === 'donchian')?.params.entryDays).toBe(40)
     expect(next.find((t) => t.id === 'ma_cross')?.inCompare).toBe(false)
     expect(next.at(-1)).toMatchObject({ id: 'rsi-x', name: 'RSI 3', inCompare: true })
+  })
+
+  it('sorts every template into one category', () => {
+    const lib = builtInLibrary()
+    const cats = new Set(lib.map(libraryCategory))
+    expect([...cats].sort()).toEqual(['benchmark', 'daily', 'discretionary', 'weekly'])
+    expect(lib.filter((t) => libraryCategory(t) === 'weekly')).toHaveLength(WEEKLY_COMPARE_SET.length)
+    expect(libraryCategory({ ...lib[0], builtIn: undefined })).toBe('mine')
+    expect(libraryCategory(lib.find((t) => t.template === 'dca')!)).toBe('benchmark')
   })
 })

@@ -231,7 +231,7 @@ export function ScreenerPage() {
               {advice.signals ? (
                 <>
                   <ActionBadge action={advice.signals.action} title={advice.signals.headline} />
-                  {advice.distance && advice.distance.label !== '—' && <span className="text-xs text-gray-700 dark:text-gray-300">{advice.distance.label}</span>}
+                  {advice.distance && advice.distance.label !== '—' && !advice.distance.repeatsAction && <span className="text-xs text-gray-700 dark:text-gray-300">{advice.distance.label}</span>}
                 </>
               ) : (
                 <span className={muted}>尚未體檢</span>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAppStore } from '../lib/storage/appStore'
 import { groupCards, symbolNames } from '../lib/backtest/cardGroups'
@@ -13,7 +13,8 @@ import {
 import { STRATEGY_TEMPLATES, formatSymbol, parseSymbolList } from '../lib/backtest/templates'
 import { liveGate, paperRulesFor } from '../lib/calculations/strategyProgress'
 import { cadenceOf, DEFAULT_DECISION_DAY, WEEKDAY_LABELS } from '../lib/backtest/weekly'
-import { orderChecks, resolveItem } from '../lib/paper/assistant'
+import { adviceAnchor, orderChecks, resolveItem } from '../lib/paper/assistant'
+import { SymbolAdvice, SymbolToggle } from '../components/paper/SymbolAdvice'
 import { adviseAccount, fetchQuotes, priceSymbols, routineAccounts, runPaperRoutine, type RoutineProgress } from '../lib/paper/routine'
 import { RoutineProgressPanel } from '../components/paper/RoutineProgressPanel'
 import { PaperOverview } from '../components/paper/PaperOverview'
@@ -30,7 +31,7 @@ import { SimGuide } from '../components/SimGuide'
 import { PaperHowTo } from '../components/PaperHowTo'
 import { Field, inputClass } from '../components/forms/FormField'
 import { PageHeader, primaryButton, secondaryButton } from '../components/ui'
-import type { AssistantItem, PaperAccount, PaperOrder } from '../lib/storage/schema'
+import type { AssistantItem, PaperAccount, PaperFunds, PaperOrder } from '../lib/storage/schema'
 
 const cardClass =
   'mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800'
@@ -49,7 +50,18 @@ function pct(v: number | null | undefined): string {
 
 // The latest close of every symbol the account follows, linked card or
 // not: what the day's update fetched (handbook 10 §7).
-function LatestCloses({ account, symbols, today }: { account: PaperAccount; symbols: string[]; today: string }) {
+function LatestCloses({
+  account,
+  symbols,
+  today,
+  advice,
+}: {
+  account: PaperAccount
+  symbols: string[]
+  today: string
+  // A click on a symbol opens its suggestion under the row.
+  advice: { open: string | null; toggle: (symbol: string) => void; render: (symbol: string) => React.ReactNode }
+}) {
   if (symbols.length === 0) return null
   const name = (s: string) => account.positions.find((p) => p.symbol === s)?.name ?? ''
   const role = (s: string) =>
@@ -73,14 +85,25 @@ function LatestCloses({ account, symbols, today }: { account: PaperAccount; symb
               const q = account.quotes?.[s]
               const old = q ? Math.floor((Date.parse(today) - Date.parse(q.date)) / 86400000) > 3 : false
               return (
-                <tr key={s} className="border-b border-gray-100 last:border-0 dark:border-gray-700">
-                  <td className={tdClass}>
-                    {formatSymbol(s)} {name(s)}
-                  </td>
-                  <td className={tdClass}>{q ? q.price.toLocaleString('zh-TW') : '—'}</td>
-                  <td className={`${tdClass} ${old ? 'text-amber-700 dark:text-amber-400' : ''}`}>{q ? `${q.date}${old ? '（較舊）' : ''}` : '尚未更新'}</td>
-                  <td className={`${tdClass} text-xs text-gray-500 dark:text-gray-400`}>{role(s)}</td>
-                </tr>
+                <Fragment key={s}>
+                  <tr className="border-b border-gray-100 last:border-0 dark:border-gray-700">
+                    <td className={tdClass}>
+                      <SymbolToggle open={advice.open === s} onToggle={() => advice.toggle(s)}>
+                        {formatSymbol(s)} {name(s)}
+                      </SymbolToggle>
+                    </td>
+                    <td className={tdClass}>{q ? q.price.toLocaleString('zh-TW') : '—'}</td>
+                    <td className={`${tdClass} ${old ? 'text-amber-700 dark:text-amber-400' : ''}`}>{q ? `${q.date}${old ? '（較舊）' : ''}` : '尚未更新'}</td>
+                    <td className={`${tdClass} text-xs text-gray-500 dark:text-gray-400`}>{role(s)}</td>
+                  </tr>
+                  {advice.open === s && (
+                    <tr className="border-b border-gray-100 last:border-0 dark:border-gray-700">
+                      <td colSpan={4} className="pt-1 pb-3 pr-3">
+                        {advice.render(s)}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               )
             })}
           </tbody>
@@ -396,6 +419,25 @@ export function PaperPage() {
   const pool = account ? poolOf(accounts, account.market, funds) : null
   const showOverview = overview && !creating && accounts.length > 0
   const showAccount = !!account && !!stats && !creating && !showOverview
+  // The symbol whose suggestion is open, as 「table|symbol」 so the closes
+  // and holdings tables open their own row.
+  const [openSymbol, setOpenSymbol] = useState<string | null>(null)
+  const toggleSymbol = (where: string) => (symbol: string) => setOpenSymbol((k) => (k === `${where}|${symbol}` ? null : `${where}|${symbol}`))
+  const openIn = (where: string) => (openSymbol?.startsWith(`${where}|`) ? openSymbol.slice(where.length + 1) : null)
+  // 到助手下單: the assistant row to bring into view once it is on screen.
+  const [focusAdvice, setFocusAdvice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!focusAdvice || !showAccount) return
+    const el = document.getElementById(focusAdvice)
+    setFocusAdvice(null)
+    if (!el) return
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    el.classList.add('ring-2', 'ring-indigo-400')
+    setTimeout(() => el.classList.remove('ring-2', 'ring-indigo-400'), 2000)
+  }, [focusAdvice, showAccount, selectedId])
+  const symbolAdviceFor = (a: PaperAccount, f: PaperFunds) => (symbol: string) => (
+    <SymbolAdvice account={a} symbol={symbol} accounts={accounts} funds={f} canSignal={canSignal} onGo={() => setFocusAdvice(adviceAnchor(a.id, symbol))} />
+  )
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-10">
@@ -495,10 +537,11 @@ export function PaperPage() {
           accounts={accounts}
           funds={funds}
           today={today}
-          onSelect={(id) => {
+          onSelect={(id, symbol) => {
             setSelectedId(id)
             setOverview(false)
-            window.scrollTo({ top: 0 })
+            if (symbol) setFocusAdvice(adviceAnchor(id, symbol))
+            else window.scrollTo({ top: 0 })
           }}
         />
       )}
@@ -553,7 +596,12 @@ export function PaperPage() {
               </div>
             )}
 
-            <LatestCloses account={account} symbols={priceSymbols(account, strategy)} today={today} />
+            <LatestCloses
+              account={account}
+              symbols={priceSymbols(account, strategy)}
+              today={today}
+              advice={{ open: openIn('closes'), toggle: toggleSymbol('closes'), render: symbolAdviceFor(account, funds) }}
+            />
 
             {canSignal && strategy && (
               <PaperAssistant
@@ -591,9 +639,12 @@ export function PaperPage() {
                     {account.positions.map((p) => {
                       const gain = p.lastPrice / p.avgCost - 1
                       return (
-                        <tr key={p.symbol} className="border-b border-gray-100 last:border-0 dark:border-gray-700">
+                        <Fragment key={p.symbol}>
+                        <tr className="border-b border-gray-100 last:border-0 dark:border-gray-700">
                           <td className={tdClass}>
-                            {formatSymbol(p.symbol)} {p.name}
+                            <SymbolToggle open={openIn('holdings') === p.symbol} onToggle={() => toggleSymbol('holdings')(p.symbol)}>
+                              {formatSymbol(p.symbol)} {p.name}
+                            </SymbolToggle>
                           </td>
                           <td className={tdClass}>{p.shares}</td>
                           <td className={tdClass}>{p.avgCost.toFixed(2)}</td>
@@ -622,6 +673,14 @@ export function PaperPage() {
                             </button>
                           </td>
                         </tr>
+                        {openIn('holdings') === p.symbol && (
+                          <tr className="border-b border-gray-100 last:border-0 dark:border-gray-700">
+                            <td colSpan={7} className="pt-1 pb-3 pr-3">
+                              {symbolAdviceFor(account, funds)(p.symbol)}
+                            </td>
+                          </tr>
+                        )}
+                        </Fragment>
                       )
                     })}
                   </tbody>

@@ -70,18 +70,12 @@ describe('breadth and VIX', () => {
 })
 
 describe('summary', () => {
-  it('writes the Taiwan lines in a fixed format with the sleeve hint', () => {
+  it('writes one conclusion per market without repeating the tile numbers', () => {
     const fall = indexTrend(series(ramp(300, 300, -0.5)))
-    const lines = marketSummary('TW', {
-      trends: { TAIEX: fall, TPEx: fall },
-      breadth: { date: '2026-11-04', up: 438, down: 544, unchanged: 99 },
-      flows: Array.from({ length: 20 }, (_, i) => ({ date: `d${i}`, foreign: -1e10, trust: 2e9, dealer: 0 })),
-      margin: [],
-      usBreadth: null,
-    })
-    expect(lines[0]).toMatch(/^加權指數 150.5（−0.33%），空頭/)
-    expect(lines).toContain('上市股票上漲 438 家、下跌 544 家（2026-11-04）。')
-    expect(lines).toContain('外資近 5 日賣超 500 億、近 20 日賣超 2,000 億；投信近 5 日買超 100 億。')
-    expect(lines.at(-1)).toContain('依局勢參數表')
+    const line = marketSummary('TW', { TAIEX: fall, TPEx: fall })
+    expect(line).toMatch(/^加權指數空頭/)
+    expect(line).toContain('依局勢參數表')
+    expect(line).not.toMatch(/150\.5|上漲|外資/)
+    expect(marketSummary('US', {})).toBe('S&P 500資料不足，無法判斷趨勢。')
   })
 })

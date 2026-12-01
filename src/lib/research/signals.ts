@@ -518,6 +518,9 @@ export interface BuyDistance {
   rank: number
   // The advice is to buy or add now (the 今日 page lists these).
   inZone: boolean
+  // The label only restates the action badge (已進入買進區 next to 買進), so
+  // a list row leaves it out. A 等待 in the buy zone still shows it.
+  repeatsAction: boolean
 }
 
 const LAST = 10_000
@@ -526,19 +529,19 @@ const LAST = 10_000
 // and the 今日 reminders.
 export function buyDistanceOf(report: SignalReport, isEtf: boolean): BuyDistance {
   const inZone = report.action === 'buy' || report.action === 'add'
-  if (report.action === 'trim' || report.action === 'exit' || report.action === 'review') {
-    return { label: ACTION_LABELS[report.action], rank: LAST, inZone }
-  }
-  if (report.action === 'add') return { label: '可加碼', rank: 0, inZone }
+  const repeatsAction = inZone || report.action === 'trim' || report.action === 'exit' || report.action === 'review'
+  const d = (label: string, rank: number): BuyDistance => ({ label, rank, inZone, repeatsAction: repeatsAction && label !== '—' })
+  if (report.action === 'trim' || report.action === 'exit' || report.action === 'review') return d(ACTION_LABELS[report.action], LAST)
+  if (report.action === 'add') return d('可加碼', 0)
   if (isEtf) {
-    if (report.action === 'buy') return { label: '趨勢轉強，可進場', rank: 0, inZone }
-    return report.action === 'wait' ? { label: '等站穩 120 日線', rank: 50, inZone } : { label: '—', rank: LAST, inZone }
+    if (report.action === 'buy') return d('趨勢轉強，可進場', 0)
+    return report.action === 'wait' ? d('等站穩 120 日線', 50) : d('—', LAST)
   }
   const batch1 = report.levels.find((l) => l.key === 'batch1')
-  if (!batch1) return { label: '—', rank: LAST, inZone }
+  if (!batch1) return d('—', LAST)
   const batch3 = report.levels.find((l) => l.key === 'batch3')
-  if (batch3 && batch3.distancePercent >= 0) return { label: '強力買進區', rank: 0, inZone }
-  if (batch1.distancePercent >= 0) return { label: '已進入買進區', rank: 0, inZone }
+  if (batch3 && batch3.distancePercent >= 0) return d('強力買進區', 0)
+  if (batch1.distancePercent >= 0) return d('已進入買進區', 0)
   const fall = Math.abs(batch1.distancePercent)
-  return { label: `再跌 ${fall.toFixed(1)}%`, rank: fall, inZone }
+  return d(`再跌 ${fall.toFixed(1)}%`, fall)
 }

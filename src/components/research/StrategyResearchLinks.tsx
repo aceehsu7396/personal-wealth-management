@@ -56,7 +56,10 @@ export function StrategyResearchLinks({ strategy }: { strategy: TradingStrategy 
                 {report ? (
                   <>
                     <ActionBadge action={report.action} title={report.headline} />
-                    <span>{buyDistanceOf(report, thesis.kind === 'etf').label}</span>
+                    {(() => {
+                      const d = buyDistanceOf(report, thesis.kind === 'etf')
+                      return d.repeatsAction ? null : <span>{d.label}</span>
+                    })()}
                   </>
                 ) : (
                   <span className="text-gray-500 dark:text-gray-400">尚未體檢</span>

@@ -15,67 +15,17 @@ import { refreshMacro } from '../lib/ai/macroRefresh'
 import { FubonOutlookCard, FubonUsageNote } from './research/FubonOutlookCard'
 import { MacroTracking } from './research/MacroTracking'
 import { useResearchTask } from '../lib/ai/useResearchTask'
-import { latestOutlook, MACRO_SIGNAL_LABELS, PILLAR_LABELS } from '../lib/calculations/fubonTracking'
+import { latestOutlook } from '../lib/calculations/fubonTracking'
 import { todayIsoDate } from '../lib/market/twse'
-import type { MacroCheckIn, MacroSignalKey } from '../lib/storage/schema'
-import { FRED_NOTICE, fetchMacroData, toOutlooks, type MacroData } from '../lib/macro/macroData'
+import { fetchMacroData, toOutlooks, type MacroData } from '../lib/macro/macroData'
 import { AUTO_NOTE, rulesCheckIn, shouldAutoSave } from '../lib/macro/signalRules'
 
 const cardClass =
   'mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800'
 
 const DIRECTION_TEXT = { up: '上升 ↑', flat: '持平 →', down: '下降 ↓' } as const
-const SIGNAL_TEXT: Record<string, Record<number, string>> = {
-  liquidity: { 1: '寬鬆 +1', 0: '中性 0', [-1]: '緊縮 −1' },
-  sentiment: { 1: '過熱 +1', 0: '正常 0', [-1]: '恐慌 −1' },
-}
-
 function signed(value: number): string {
   return `${value > 0 ? '+' : ''}${value}`
-}
-
-function signalValue(checkIn: MacroCheckIn, key: MacroSignalKey): string {
-  const [pillar, field] = key.split('.') as ['growth' | 'inflation' | 'liquidity' | 'sentiment', string]
-  const value = (checkIn[pillar] as Record<string, string | number>)[field]
-  return typeof value === 'string' ? DIRECTION_TEXT[value as keyof typeof DIRECTION_TEXT] : SIGNAL_TEXT[pillar][value]
-}
-
-// The 17 signals of a check-in with the reason behind each, by pillar.
-function SignalReasons({ checkIn }: { checkIn: MacroCheckIn }) {
-  const keys = Object.keys(MACRO_SIGNAL_LABELS) as MacroSignalKey[]
-  return (
-    <details className="mt-4 text-sm">
-      <summary className="cursor-pointer text-xs font-medium text-gray-700 dark:text-gray-300">
-        17 個訊號與判斷依據
-      </summary>
-      <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {Object.entries(PILLAR_LABELS).map(([pillar, label]) => (
-          <div key={pillar}>
-            <p className="text-xs font-semibold text-gray-700 dark:text-gray-300">{label}</p>
-            <ul className="mt-1 space-y-1 text-xs">
-              {keys
-                .filter((k) => k.startsWith(`${pillar}.`))
-                .map((k) => (
-                  <li
-                    key={k}
-                    className={
-                      checkIn.reasons?.[k]?.includes('手動')
-                        ? 'text-orange-700 dark:text-orange-400'
-                        : 'text-gray-600 dark:text-gray-400'
-                    }
-                  >
-                    <span className="font-medium text-gray-800 dark:text-gray-200">
-                      {MACRO_SIGNAL_LABELS[k]}：{signalValue(checkIn, k)}
-                    </span>
-                    {checkIn.reasons?.[k] && <span className="block">{checkIn.reasons[k]}</span>}
-                  </li>
-                ))}
-            </ul>
-          </div>
-        ))}
-      </div>
-    </details>
-  )
 }
 
 export function MacroPanel() {
@@ -87,6 +37,8 @@ export function MacroPanel() {
   const upsertFubonOutlook = useAppStore((s) => s.upsertFubonOutlook)
 
   const reports = useAppStore((s) => s.researchReports)
+  // Bumped to open 總經追蹤 on the signal heat map.
+  const [showMatrix, setShowMatrix] = useState(0)
   const addResearchReport = useAppStore((s) => s.addResearchReport)
   const removeResearchReport = useAppStore((s) => s.removeResearchReport)
 
@@ -187,7 +139,7 @@ export function MacroPanel() {
               </p>
               {manualSignals > 0 && (
                 <p className="mt-1 text-xs text-orange-700 dark:text-orange-400">
-                  {manualSignals} 個訊號沒有免費數據，暫列中性（下方橘色），有需要可按「手動修正」。
+                  {manualSignals} 個訊號沒有免費數據，暫列中性（總經追蹤訊號熱度圖中的橘框格子），有需要可按「手動修正」。
                 </p>
               )}
               {data.errors.length > 0 && (
@@ -268,7 +220,13 @@ export function MacroPanel() {
                 </div>
               )}
             </dl>
-            <SignalReasons checkIn={latest} />
+            <p className="mt-3 text-xs text-gray-600 dark:text-gray-400">
+              17 個訊號逐月的判斷與理由：見下方
+              <button type="button" onClick={() => setShowMatrix((n) => n + 1)} className="ml-1 font-medium text-indigo-700 hover:underline dark:text-indigo-400">
+                總經追蹤 → 訊號熱度圖
+              </button>
+              ，點格子看理由。
+            </p>
             {reports.find((r) => r.id === latest.reportId) && (
               <FubonUsageNote report={reports.find((r) => r.id === latest.reportId)!} />
             )}
@@ -285,7 +243,6 @@ export function MacroPanel() {
             還沒有總經檢視；讀到每日總經資料後會自動建立本月檢視。
           </p>
         )}
-        <p className="mt-4 text-xs text-gray-600 dark:text-gray-400">美國數據來自聖路易聯邦準備銀行經濟資料庫（FRED）。{FRED_NOTICE}</p>
       </div>
 
       {editing && (
@@ -306,8 +263,10 @@ export function MacroPanel() {
       <FubonOutlookCard data={data ?? null} />
 
       {marketReports.length > 0 && (
-        <div className={cardClass}>
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">AI 市場分析報告</h2>
+        <details className={cardClass}>
+          <summary className="cursor-pointer">
+            <h2 className="inline text-lg font-semibold text-gray-900 dark:text-gray-100">AI 市場分析報告（{marketReports.length}）</h2>
+          </summary>
           <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">每次取得總經資訊時的研究全文與出處。</p>
           <div className="mt-4 space-y-3">
             {marketReports.map((r) => (
@@ -317,10 +276,11 @@ export function MacroPanel() {
               </div>
             ))}
           </div>
-        </div>
+        </details>
       )}
 
       <MacroTracking
+        showMatrix={showMatrix}
         checkIns={macroCheckIns}
         guardrails={guardrails}
         data={data ?? null}

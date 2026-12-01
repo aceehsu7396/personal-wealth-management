@@ -1,5 +1,5 @@
 import { rsi, sma } from '../backtest/indicators'
-import type { Breadth, FlowDay, IndexKey, IndexPoint, MarginDay } from './indices'
+import type { FlowDay, IndexKey, IndexPoint, MarginDay } from './indices'
 
 // Rule-based reading of each index (handbook chapter 05 §6): trend state
 // from the 60- and 200-day averages, plus flags for drawdown, RSI,
@@ -196,26 +196,6 @@ export function marginChange(margin: MarginDay[], sessions = 20): { date: string
 
 // --- Summary sentences -----------------------------------------------------
 
-const num = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 2 })
-const signed = (v: number, unit = '%') => `${v > 0 ? '+' : v < 0 ? '−' : ''}${num.format(Math.abs(v))}${unit}`
-// NT$ amounts in 億.
-const yi = (v: number) => `${num.format(Math.round(Math.abs(v) / 1e8))} 億`
-const net = (v: number) => (v >= 0 ? `買超 ${yi(v)}` : `賣超 ${yi(v)}`)
-
-function indexLine(name: string, t: IndexTrend): string {
-  const state = t.state ? `${TREND_LABELS[t.state]}（${t.stateRule}）` : t.stateRule
-  const change = t.changePct === null ? '' : `（${signed(t.changePct)}）`
-  return `${name} ${num.format(t.close)}${change}，${state}，距 52 週高點 ${signed(t.drawdown)}。`
-}
-
-const shortLine = (pairs: [string, IndexTrend | null][]) =>
-  pairs
-    .filter((p): p is [string, IndexTrend] => p[1] !== null)
-    .map(([name, t]) => `${name}${t.state ? TREND_LABELS[t.state] : '資料不足'}（${t.changePct === null ? '—' : signed(t.changePct)}）`)
-    .join('、')
-
-const CORE_LINE = '核心部位：不因每日走勢調整，照定期定額與再平衡規則。'
-
 function sleeveLine(t: IndexTrend | null): string {
   if (!t || t.sma200 === null) return '交易部位：資料不足，無法判斷是否在 200 日線之上。'
   return t.close < t.sma200
@@ -223,50 +203,12 @@ function sleeveLine(t: IndexTrend | null): string {
     : '交易部位：大盤在 200 日線之上，照策略卡訊號與局勢參數執行。'
 }
 
-export interface MarketInputs {
-  trends: Partial<Record<IndexKey, IndexTrend | null>>
-  breadth: Breadth | null
-  flows: FlowDay[]
-  margin: MarginDay[]
-  usBreadth: ReturnType<typeof breadthRatio>
-}
-
-export function marketSummary(market: 'TW' | 'US', input: MarketInputs): string[] {
-  const { trends } = input
-  const lines: string[] = []
-  if (market === 'TW') {
-    if (trends.TAIEX) lines.push(indexLine('加權指數', trends.TAIEX))
-    const others = shortLine([['櫃買指數', trends.TPEx ?? null]])
-    if (others) lines.push(`${others}。`)
-    if (input.breadth) {
-      const { up, down } = input.breadth
-      lines.push(`上市股票上漲 ${num.format(up)} 家、下跌 ${num.format(down)} 家（${input.breadth.date}）。`)
-    }
-    if (input.flows.length > 0) {
-      const w = flowSums(input.flows, 5)
-      const m = flowSums(input.flows, 20)
-      lines.push(`外資近 5 日${net(w.foreign)}、近 20 日${net(m.foreign)}；投信近 5 日${net(w.trust)}。`)
-    }
-    const mc = marginChange(input.margin)
-    if (mc) lines.push(`融資餘額 ${yi(mc.balance)}${mc.changePct === null ? '' : `，近 20 日 ${signed(mc.changePct)}`}。`)
-    lines.push(CORE_LINE, sleeveLine(trends.TAIEX ?? null))
-  } else {
-    if (trends.GSPC) lines.push(indexLine('S&P 500', trends.GSPC))
-    const others = shortLine([
-      ['那斯達克', trends.IXIC ?? null],
-      ['道瓊', trends.DJI ?? null],
-      ['費城半導體', trends.SOX ?? null],
-    ])
-    if (others) lines.push(`${others}。`)
-    if (trends.VIX) lines.push(`VIX ${num.format(trends.VIX.close)}（${vixBand(trends.VIX.close).label}）。`)
-    if (input.usBreadth) {
-      lines.push(
-        input.usBreadth.above
-          ? '等權重（RSP）相對市值加權（SPY）在 60 日均線之上：多數股票一起參與。'
-          : '等權重（RSP）相對市值加權（SPY）在 60 日均線之下：漲勢集中在少數權值股。',
-      )
-    }
-    lines.push(CORE_LINE, sleeveLine(trends.GSPC ?? null))
-  }
-  return lines
+// One conclusion per market: the lead index's trend and what it means for the
+// trading sleeve. The numbers themselves sit in the tiles and the flows table
+// below, so they are not repeated here.
+export function marketSummary(market: 'TW' | 'US', trends: Partial<Record<IndexKey, IndexTrend | null>>): string {
+  const [name, t] = market === 'TW' ? ['加權指數', trends.TAIEX ?? null] : ['S&P 500', trends.GSPC ?? null]
+  if (!t) return `${name}資料不足，無法判斷趨勢。`
+  const state = t.state ? `${TREND_LABELS[t.state]}（${t.stateRule}）` : t.stateRule
+  return `${name}${state}。${sleeveLine(t)}`
 }

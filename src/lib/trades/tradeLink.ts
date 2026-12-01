@@ -87,8 +87,8 @@ export function signalTradeLink(report: SignalReport, thesis: Pick<StockThesis, 
   // A buy starts from a trade plan (handbook 04 §0); the plan then links
   // to the trade log with everything filled in.
   if (report.action === 'buy' || report.action === 'add') {
-    const batch = report.action === 'buy' ? 1 : 2
-    return { label: `建立計畫單（第 ${batch} 批）`, to: `/portfolio/plans?thesis=${encodeURIComponent(thesis.id)}` }
+    // The plan itself says which batch; the row's badge already says 買進.
+    return { label: '建立計畫單', to: `/portfolio/plans?thesis=${encodeURIComponent(thesis.id)}` }
   }
   if ((report.action === 'trim' || report.action === 'exit') && report.heldShares) {
     const shares = report.action === 'trim' ? Math.floor(report.heldShares / 3) : report.heldShares

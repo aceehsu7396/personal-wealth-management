@@ -51,3 +51,26 @@ export function matchesQuery(query: string, texts: (string | undefined)[]): bool
   const q = query.trim().toUpperCase()
   return q === '' || texts.some((t) => (t ?? '').toUpperCase().includes(q))
 }
+
+// The filter row over a long research list: the four groups that ask for
+// something, with everything else under 其他.
+export type ActionSegment = 'act' | 'enter' | 'wait' | 'hold' | 'other'
+
+export const SEGMENT_LABELS: Record<ActionSegment, string> = {
+  act: '要處理',
+  enter: '可進場',
+  wait: '等待',
+  hold: '續抱',
+  other: '其他',
+}
+
+export const SEGMENTS: ActionSegment[] = ['act', 'enter', 'wait', 'hold', 'other']
+
+export function segmentOf(key: ActionGroupKey): ActionSegment {
+  return key === 'act' || key === 'enter' || key === 'wait' || key === 'hold' ? key : 'other'
+}
+
+// The segment a list opens on: the first one that has names, most urgent first.
+export function defaultSegment(groups: { key: ActionGroupKey; items: unknown[] }[]): ActionSegment {
+  return SEGMENTS.find((s) => groups.some((g) => segmentOf(g.key) === s && g.items.length > 0)) ?? 'act'
+}

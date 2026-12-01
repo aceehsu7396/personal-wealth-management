@@ -21,7 +21,7 @@ describe('trade links', () => {
     const report = (o: Partial<SignalReport>) => ({ action: 'buy', suggestedShares: 300, stopLoss: 210, heldShares: null, ...o }) as SignalReport
     const thesis = { id: 't1', ticker: '2317', verdict: 'invest' as const, currentPrice: 230 }
     // Buys start from a trade plan.
-    expect(signalTradeLink(report({}), thesis)!.label).toBe('建立計畫單（第 1 批）')
+    expect(signalTradeLink(report({}), thesis)!.label).toBe('建立計畫單')
     expect(signalTradeLink(report({ action: 'add' }), thesis)!.to).toBe(`/portfolio/plans?thesis=${thesis.id}`)
     const trim = signalTradeLink(report({ action: 'trim', heldShares: 900 }), thesis)!
     expect(trim.to).toContain('side=sell')

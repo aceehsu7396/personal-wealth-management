@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import type { AdviceGuardrails, MacroCheckIn, MacroSignalKey } from '../../lib/storage/schema'
 import type { MacroData } from '../../lib/macro/macroData'
@@ -328,20 +328,39 @@ export function MacroTracking({
   data,
   onEdit,
   onDelete,
+  showMatrix = 0,
 }: {
   checkIns: MacroCheckIn[]
   guardrails: AdviceGuardrails
   data: MacroData | null
   onEdit: (id: string) => void
   onDelete: (id: string) => void
+  // Changes when another card asks to open the signal heat map.
+  showMatrix?: number
 }) {
   const [tab, setTab] = useState<Tab>('timeline')
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (!showMatrix) return
+    setOpen(true)
+    setTab('matrix')
+    requestAnimationFrame(() => ref.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+  }, [showMatrix])
   return (
-    <div className="mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800">
-      <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">總經追蹤</h2>
-      <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
-        每月一筆：判斷怎麼變、哪些訊號在變，以及背後的指標走勢。
-      </p>
+    // Month-by-month history, collapsed by default: the current reading is above.
+    <details
+      ref={ref}
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+      className="mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800"
+    >
+      <summary className="cursor-pointer">
+        <h2 className="inline text-lg font-semibold text-gray-900 dark:text-gray-100">總經追蹤</h2>
+      <span className="ml-2 text-xs text-gray-500 dark:text-gray-400">每月一筆：判斷怎麼變、哪些訊號在變，以及背後的指標走勢。</span>
+      </summary>
+      {open && (
+        <>
       <div role="tablist" className="mt-4 flex gap-1 border-b border-gray-200 dark:border-gray-700">
         {TABS.map((t) => (
           <button
@@ -365,6 +384,8 @@ export function MacroTracking({
         {tab === 'matrix' && <Matrix checkIns={checkIns} />}
         {tab === 'charts' && <Charts data={data} />}
       </div>
-    </div>
+        </>
+      )}
+    </details>
   )
 }

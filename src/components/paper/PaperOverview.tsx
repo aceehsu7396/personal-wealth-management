@@ -4,7 +4,8 @@ import { paperOverview, type HoldingRow, type Market, type MarketTotal, type Str
 import { poolHistory } from '../../lib/paper/fund'
 import { paperStats } from '../../lib/paper/paperAccount'
 import { paperRulesFor } from '../../lib/calculations/strategyProgress'
-import { formatSymbol } from '../../lib/backtest/templates'
+import { STRATEGY_TEMPLATES, formatSymbol } from '../../lib/backtest/templates'
+import { SymbolAdvice, SymbolToggle } from './SymbolAdvice'
 import { loadSeries, seriesForBacktest } from '../../lib/market/priceHistory'
 import { EquityChart } from '../charts/BacktestCharts'
 import { Badge, Card, DataTable, StatTile, type Column } from '../ui'
@@ -106,8 +107,26 @@ function poolPoints(accounts: PaperAccount[], market: Market, funds: PaperFunds,
 // 虛擬帳戶總覽 (handbook 10 §7): each market's cash pool first, then every
 // holding with its strategy, then each strategy's profit and progress.
 // TW and US are never summed together.
-export function PaperOverview({ accounts, funds, today, onSelect }: { accounts: PaperAccount[]; funds: PaperFunds; today: string; onSelect: (id: string) => void }) {
+export function PaperOverview({
+  accounts,
+  funds,
+  today,
+  onSelect,
+}: {
+  accounts: PaperAccount[]
+  funds: PaperFunds
+  today: string
+  // A symbol also asks to scroll to its row in that strategy's assistant.
+  onSelect: (id: string, symbol?: string) => void
+}) {
   const strategies = useAppStore((s) => s.tradingStrategies)
+  // The holding whose suggestion is open under its row.
+  const [openKey, setOpenKey] = useState<string | null>(null)
+  const rowKeyOf = (h: HoldingRow) => `${h.accountId}${h.symbol}`
+  const canSignalOf = (accountId: string) => {
+    const card = strategies.find((s) => s.id === accounts.find((a) => a.id === accountId)?.strategyId)
+    return !!card && STRATEGY_TEMPLATES[card.template].backtestable
+  }
   const o = useMemo(() => paperOverview(accounts, funds), [accounts, funds])
   const multi = o.totals.length > 1
   const latestDate = o.holdings.reduce((d, h) => (h.lastPriceDate > d ? h.lastPriceDate : d), '')
@@ -123,7 +142,9 @@ export function PaperOverview({ accounts, funds, today, onSelect }: { accounts: 
       label: '標的',
       render: (h) => (
         <>
-          {formatSymbol(h.symbol)} {h.name !== h.symbol ? h.name : ''}
+          <SymbolToggle open={openKey === rowKeyOf(h)} onToggle={() => setOpenKey((k) => (k === rowKeyOf(h) ? null : rowKeyOf(h)))}>
+            {formatSymbol(h.symbol)} {h.name !== h.symbol ? h.name : ''}
+          </SymbolToggle>
           <span className="block text-xs text-gray-500 dark:text-gray-400">{h.shares.toLocaleString('zh-TW')} 股</span>
         </>
       ),
@@ -239,7 +260,18 @@ export function PaperOverview({ accounts, funds, today, onSelect }: { accounts: 
       })}
 
       <Card title="持股部位" description="所有策略的持股，依市值由大到小；美股以美元計。成本含買進手續費。價格日期比其他持股舊的標成琥珀色，按頁首的按鈕更新。">
-        <DataTable rows={o.holdings} columns={holdingColumns} rowKey={(h) => `${h.accountId}|${h.symbol}`} empty="目前沒有持股，全部是現金。" />
+        <DataTable
+          rows={o.holdings}
+          columns={holdingColumns}
+          rowKey={(h) => `${h.accountId}|${h.symbol}`}
+          empty="目前沒有持股，全部是現金。"
+          expanded={(h) => {
+            const account = accounts.find((a) => a.id === h.accountId)
+            return openKey === rowKeyOf(h) && account ? (
+              <SymbolAdvice account={account} symbol={h.symbol} accounts={accounts} funds={funds} canSignal={canSignalOf(h.accountId)} onGo={() => onSelect(h.accountId, h.symbol)} />
+            ) : null
+          }}
+        />
         {o.shared.length > 0 && (
           <p className="mt-3 text-xs text-gray-600 dark:text-gray-400">
             多個策略同時持有：

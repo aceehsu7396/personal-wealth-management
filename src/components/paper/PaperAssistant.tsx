@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { AssistantItem, InvestmentPolicy, PaperAccount, PaperFunds, TradingStrategy } from '../../lib/storage/schema'
 import type { RegimeContext } from '../../lib/market/regime'
-import { ASSISTANT_KIND_LABELS, NEAR_STOP, OUTCOME_LABELS, adviceSummary, blocked, executionOf, explainItem, orderChecks, priceLevels, weeklyReview, type OrderCheck } from '../../lib/paper/assistant'
+import { ASSISTANT_KIND_LABELS, NEAR_STOP, adviceAnchor, OUTCOME_LABELS, adviceSummary, blocked, executionOf, explainItem, orderChecks, priceLevels, weeklyReview, type OrderCheck } from '../../lib/paper/assistant'
 import { coachPrompt } from '../../lib/ai/prompts/agents'
 import { PromptPanel } from '../ai/PromptPanel'
 import { formatSymbol } from '../../lib/backtest/templates'
@@ -101,7 +101,7 @@ function ActionRow({ item, ctx }: { item: AssistantItem; ctx: Ctx }) {
   const lv = priceLevels(item, ctx.account)
 
   return (
-    <li className="rounded-md border border-gray-200 p-3 dark:border-gray-700">
+    <li id={adviceAnchor(ctx.account.id, item.symbol)} className="scroll-mt-20 rounded-md border border-gray-200 p-3 dark:border-gray-700">
       {/* Conclusion: what to do. */}
       <div className="flex flex-wrap items-baseline gap-2">
         <Badge tone={KIND_TONE[item.kind]}>{ASSISTANT_KIND_LABELS[item.kind]}</Badge>
@@ -267,7 +267,7 @@ export function PaperAssistant(ctx: Ctx) {
                       const e = explainItem(i, account, ctx.accounts, ctx.funds)
                       const lv = priceLevels(i, account)
                       return (
-                        <tr key={`${i.kind}${i.symbol}`} className="border-b border-gray-100 align-top last:border-0 dark:border-gray-700">
+                        <tr key={`${i.kind}${i.symbol}`} id={adviceAnchor(account.id, i.symbol)} className="scroll-mt-20 border-b border-gray-100 align-top last:border-0 dark:border-gray-700">
                           <td className="py-1.5 pr-3 whitespace-nowrap text-gray-900 dark:text-gray-100">{formatSymbol(i.symbol)}</td>
                           <td className="py-1.5 pr-3 whitespace-nowrap">
                             <Badge tone="info">{ASSISTANT_KIND_LABELS[i.kind]}</Badge>
