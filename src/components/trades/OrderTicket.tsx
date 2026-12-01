@@ -12,12 +12,15 @@ export function OrderTicket({ plan, discount }: { plan: TradePlan; discount: num
   const [copied, setCopied] = useState<number | 'all' | null>(null)
   const ticket = orderTicket(plan, plan.shares, discount)
   const lines = [...ticket.lines]
+  let gaps = ticket.gapRules
   // An open plan with a batch still to buy: its order comes first.
   const i = nextBatch(plan.batches)
   if (plan.status === 'open' && i >= 0) {
     const b = plan.batches[i]
-    const draft = orderTicket({ ...plan, status: 'draft', entryPrice: b.price }, b.shares, discount).lines.find((l) => l.when === '進場')
+    const batchTicket = orderTicket({ ...plan, status: 'draft', entryPrice: b.price }, b.shares, discount)
+    const draft = batchTicket.lines.find((l) => l.when === '進場')
     if (draft) lines.unshift({ when: '進場', text: `第 ${i + 1} 批：${draft.text}` })
+    gaps = batchTicket.gapRules
   }
   const copy = async (text: string, key: number | 'all') => {
     try {
@@ -66,6 +69,16 @@ export function OrderTicket({ plan, discount }: { plan: TradePlan; discount: num
             <li key={w}>{w}</li>
           ))}
         </ul>
+      )}
+      {gaps.length > 0 && (
+        <div className="mt-3">
+          <p className="text-xs font-medium text-gray-800 dark:text-gray-200">沒有照計畫價成交時（手冊 04 §0.3）</p>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-gray-700 dark:text-gray-300">
+            {gaps.map((g) => (
+              <li key={g}>{g}</li>
+            ))}
+          </ul>
+        </div>
       )}
       <p className="mt-2 text-xs text-gray-600 dark:text-gray-400">{TIF_NOTE}</p>
       <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">{BROKER_NOTE}</p>

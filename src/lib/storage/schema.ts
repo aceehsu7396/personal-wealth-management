@@ -1001,6 +1001,8 @@ export const TradePlanSchema = z.object({
   // The actual average fill, set when the plan opens; R is measured from it.
   fillPrice: z.number().optional(),
   shares: z.number().optional(),
+  // 14-day ATR when the plan was drafted: caps how far a gap up may be chased.
+  atr: z.number().optional(),
   // 6 order.
   orderType: z.enum(['limit', 'market', 'stop']).default('limit'),
   orderNote: z.string().default(''),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fee, orderTicket, sellTax, snap, splitLots, tickOf } from './orderTicket'
+import { fee, gapRules, orderTicket, sellTax, snap, splitLots, tickOf } from './orderTicket'
 import type { TradePlan } from '../storage/schema'
 
 const plan = (over: Partial<TradePlan> = {}) =>
@@ -63,5 +63,28 @@ describe('orderTicket', () => {
     expect(orderTicket(plan({ stopLoss: 800 })).warnings.some((w) => w.includes('超過單日漲跌幅'))).toBe(true)
     expect(orderTicket(plan({ stopLoss: undefined })).warnings).toContain('還沒有停損：成交後沒有可以掛的停損單')
     expect(orderTicket(plan({ shares: 0 })).lines).toEqual([])
+  })
+})
+
+describe('gap rules', () => {
+  it('caps a trend entry at one ATR and resizes to the planned risk', () => {
+    const t = orderTicket(plan({ entryMethod: 'breakout', atr: 30, entryPrice: 958, stopLoss: 885, shares: 1000 }))
+    // Cap 958 + 30 = 988 (tick 1); risk 73,000 / (988 − 885) = 708 shares.
+    expect(t.gapRules.some((r) => r.includes('不超過 988') && r.includes('盤中零股 708 股'))).toBe(true)
+    expect(t.gapRules.some((r) => r.startsWith('開盤高於 988：不追'))).toBe(true)
+    expect(t.gapRules[0]).toContain('停損 885 以下：不買')
+  })
+
+  it('never chases a value batch', () => {
+    const t = orderTicket(plan({ entryMethod: 'value_batches', atr: 30 }))
+    expect(t.gapRules.some((r) => r.includes('不追價、不改價'))).toBe(true)
+    expect(t.gapRules.some((r) => r.includes('ATR'))).toBe(false)
+  })
+
+  it('asks for the ATR when the plan has none, and keeps the stop rules once open', () => {
+    expect(orderTicket(plan({ entryMethod: 'momentum' })).gapRules.some((r) => r.includes('沒有 ATR'))).toBe(true)
+    const open = gapRules(plan({ status: 'open' }), 1000, 958, 885)
+    expect(open).toHaveLength(2)
+    expect(open[1]).toContain('不取消停損')
   })
 })
