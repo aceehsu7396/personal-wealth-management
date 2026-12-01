@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import { useAppStore } from '../../lib/storage/appStore'
 import type { StrategyStatus, TradingStrategy } from '../../lib/storage/schema'
 import { STRATEGY_STATUS_LABELS, STRATEGY_TEMPLATES, resolveParams } from '../../lib/backtest/templates'
-import { liveGate, paperRulesFor } from '../../lib/calculations/strategyProgress'
+import { latestRunLine, liveGate, paperRulesFor, runsOf } from '../../lib/calculations/strategyProgress'
+import { RunTable } from '../backtest/RunTable'
 import { cadenceLabel } from '../../lib/backtest/weekly'
 import { GROUP_BY_LABELS, cleanupSuggestions, groupCards, symbolLabel, symbolNames, type GroupBy } from '../../lib/backtest/cardGroups'
 import { todayIsoDate } from '../../lib/market/twse'
@@ -130,7 +131,9 @@ export function StrategyCardList({ onEdit, focusId }: Props) {
     const def = STRATEGY_TEMPLATES[s.template]
     const gate = liveGate(s, runs, accounts, today)
     const params = resolveParams(s.template, s.params)
-    const ownRuns = runs.filter((r) => r.strategyId === s.id).length
+    const cardRuns = runsOf(runs, s.id)
+    const ownRuns = cardRuns.length
+    const latest = cardRuns[0]
     const ownAccounts = accounts.filter((a) => a.strategyId === s.id).length
     const open = openCards.includes(s.id)
     return (
@@ -147,6 +150,7 @@ export function StrategyCardList({ onEdit, focusId }: Props) {
           <span className={mutedClass}>
             {gate.backtestPassed ? '✓' : '☐'} 回測 {gate.paperProven ? '✓' : '☐'} 虛擬
           </span>
+          {def.backtestable && latest && <span className="text-xs text-gray-700 dark:text-gray-300">{latestRunLine(latest)}</span>}
           <span className="ml-auto">{nextStep(s, gate)}</span>
         </div>
         {open && (
@@ -171,6 +175,11 @@ export function StrategyCardList({ onEdit, focusId }: Props) {
               {gate.backtestPassed ? '✓' : '☐'} 回測樣本外勝過買進持有（報酬或風險調整後；{ownRuns} 次回測）
               {gate.paperProven ? '✓' : '☐'} 虛擬交易 {paperRulesFor(s).months} 個月、{paperRulesFor(s).fills} 筆{ownAccounts > 0 ? '' : '（還沒加入虛擬交易）'}
             </p>
+            {ownRuns > 0 && (
+              <div className="mt-2">
+                <RunTable lines={[{ key: s.id, name: s.name, cardId: s.id, runs: cardRuns }]} showName={false} />
+              </div>
+            )}
             <div className="mt-2 flex flex-wrap items-center gap-3">
               {def.backtestable && (
                 <Link to={`/sim/compare?strategy=${s.id}`} className={linkClass}>

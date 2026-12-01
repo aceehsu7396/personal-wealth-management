@@ -32,6 +32,18 @@ export function backtestPasses(run: BacktestRun): boolean {
   return outOfSampleVerdict(run.stats.outOfSample, run.benchmark.outOfSample).passed
 }
 
+const pct1 = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : `${(v * 100).toFixed(1)}%`)
+
+// A card's backtests, newest first.
+export const runsOf = (runs: BacktestRun[], strategyId: string) => runs.filter((r) => r.strategyId === strategyId).sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+
+// The latest backtest in one line for a card's row: its out-of-sample
+// return against buying and holding, and whether it passed.
+export function latestRunLine(run: BacktestRun | undefined): string | null {
+  if (!run) return null
+  return `最新回測：樣本外 ${pct1(run.stats.outOfSample?.cagr)} vs 持有 ${pct1(run.benchmark.outOfSample?.cagr)}・${backtestPasses(run) ? '✓ 通過' : '✗ 未通過'}`
+}
+
 // Strategies with a linked paper account that meets PAPER_RULES.
 export function paperProvenStrategies(
   strategies: TradingStrategy[],
