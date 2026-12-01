@@ -44,6 +44,10 @@ export interface DailyRun {
   items: DailyItem[]
   // Screens with nothing left to pick.
   skipped: { screenName: string; reason: string }[]
+  // A later run the same day redid the failed backtests: when, and the
+  // codes that then got a comparison (the site imports only those).
+  retriedAt?: string
+  retried?: string[]
 }
 
 export interface DailyResearchFile {
@@ -167,6 +171,43 @@ export function applyDailyRun(
   }
   return { stockTheses: theses, strategyComparisons: comparisons, tradingStrategies: strategies, backtestRuns: runs }
 }
+
+// Backtests that failed on a stock that qualified (留意 or better), e.g.
+// when 證交所 sent a web page instead of prices: a later run the same day
+// redoes only these.
+export const failedBacktests = (run: DailyRun) => run.items.filter((i) => i.auto && qualifies(i.rating) && !i.comparison && (i.error ?? '').startsWith('回測失敗'))
+
+// The run with the retried backtests in: a comparison replaces the error,
+// a new failure replaces the old message.
+export function withRetried(run: DailyRun, results: { code: string; comparison?: DailyComparison; error?: string }[], at: string): DailyRun {
+  const ok = results.filter((r) => r.comparison).map((r) => r.code)
+  return {
+    ...run,
+    items: run.items.map((i) => {
+      const r = results.find((x) => x.code === i.code)
+      if (!r) return i
+      if (r.comparison) {
+        const { error: _old, ...rest } = i
+        return { ...rest, comparison: r.comparison }
+      }
+      return { ...i, error: r.error ?? i.error }
+    }),
+    retriedAt: at,
+    retried: [...new Set([...(run.retried ?? []), ...ok])],
+  }
+}
+
+// Runs already imported whose failed backtests were redone since, cut down
+// to the retried stocks, so only their comparisons are added.
+export function retriesToImport(file: DailyResearchFile, imported: string | undefined, retryImported: string | undefined): DailyRun[] {
+  if (!imported) return []
+  return file.runs
+    .filter((r) => r.date <= imported && r.retriedAt && r.retriedAt > (retryImported ?? '') && (r.retried ?? []).length > 0)
+    .map((r) => ({ ...r, items: r.items.filter((i) => r.retried!.includes(i.code) && i.comparison) }))
+}
+
+// The newest retry stamp among the runs, or the one already recorded.
+export const latestRetry = (runs: DailyRun[], current: string | undefined) => runs.reduce((m, r) => (r.retriedAt && r.retriedAt > (m ?? '') ? r.retriedAt : m), current)
 
 // Runs not yet imported, oldest first.
 export const runsToImport = (file: DailyResearchFile, imported: string | undefined) => file.runs.filter((r) => !imported || r.date > imported)

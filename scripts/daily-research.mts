@@ -9,7 +9,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import type { StockData } from '../src/lib/screener/stockData.ts'
 import { buildAutoResearch } from '../src/lib/research/autoResearch.ts'
 import { rateAuto, OVERALL_LABELS } from '../src/lib/research/rating.ts'
-import { ACTIVE_CONSENSUS_SCREEN, mergeRuns, pickDaily, qualifies, researchDue, runSummary, type DailyItem, type DailyResearchFile, type ExtraScreen } from '../src/lib/research/dailyResearch.ts'
+import { ACTIVE_CONSENSUS_SCREEN, failedBacktests, mergeRuns, pickDaily, qualifies, researchDue, runSummary, withRetried, type DailyItem, type DailyResearchFile, type ExtraScreen } from '../src/lib/research/dailyResearch.ts'
 import { consensus, type ActiveEtfFile } from '../src/lib/research/activeEtf.ts'
 import { createDefaultInvestmentPolicy } from '../src/lib/storage/schema.ts'
 import { builtInLibrary, compareEntriesOf } from '../src/lib/backtest/library.ts'
@@ -32,8 +32,14 @@ const stocks = stockData.stocks
 const prev: DailyResearchFile | null = existsSync(OUT) ? (JSON.parse(readFileSync(OUT, 'utf8')) as DailyResearchFile) : null
 // Once per trading day; a manual run with 執行每日自動研究 ticked redoes it.
 const due = researchDue(today, stockData.date, prev?.runs ?? [])
-if (!due.due && !process.env.FORCE_RESEARCH) {
-  log(`${due.reason}，略過`)
+// A later run the same day redoes the backtests that failed (證交所 sending
+// a web page, say); RETRY_DATE redoes another day's by hand.
+const retryDate = process.env.RETRY_DATE || today
+const retryRun = prev?.runs.find((r) => r.date === retryDate)
+const toRetry = retryRun ? failedBacktests(retryRun) : []
+const research = (due.due || !!process.env.FORCE_RESEARCH) && !process.env.RETRY_DATE
+if (!research && toRetry.length === 0) {
+  log(`${process.env.RETRY_DATE ? `${retryDate} 沒有失敗的回測` : due.reason}，略過`)
   process.exit(0)
 }
 const policy = createDefaultInvestmentPolicy()
@@ -44,15 +50,12 @@ const listed = new Set(stocks.filter((s) => !s.isEtf).map((s) => s.code))
 const extra: ExtraScreen[] = existsSync(ACTIVE)
   ? [{ ...ACTIVE_CONSENSUS_SCREEN, candidates: consensus(JSON.parse(readFileSync(ACTIVE, 'utf8')) as ActiveEtfFile).filter((r) => listed.has(r.code)) }]
   : []
-const { picks, skipped } = pickDaily(stocks, prev?.log ?? [], today, extra)
-if (!existsSync(ACTIVE)) skipped.push({ screenName: ACTIVE_CONSENSUS_SCREEN.screenName, reason: '沒有主動式 ETF 持股資料' })
-log(`${today}：${picks.map((p) => `${p.screenName} ${p.code}`).join('、')}`)
 
-async function compare(code: string, name: string) {
+async function compare(code: string, name: string, end = today) {
   const symbol = `TW:${code}`
-  const start = isoDaysAgo(today, YEARS)
+  const start = isoDaysAgo(end, YEARS)
   const entries = compareEntriesOf(builtInLibrary(), 1)
-  const data = await loadPriceData([symbol], start, today)
+  const data = await loadPriceData([symbol], start, end)
   let chips
   if (entries.some((e) => STRATEGY_TEMPLATES[e.template].chipData)) {
     try {
@@ -63,15 +66,37 @@ async function compare(code: string, name: string) {
   }
   const result = runComparison({
     entries,
-    base: { data, chips, start, end: today, initialCapital: CAPITAL, costs: marketCosts(policy.brokerFeeDiscount, 0), sizing: { mode: 'equal', riskPercent: policy.riskPerTradePercent } },
+    base: { data, chips, start, end, initialCapital: CAPITAL, costs: marketCosts(policy.brokerFeeDiscount, 0), sizing: { mode: 'equal', riskPercent: policy.riskPerTradePercent } },
     oosFraction: OOS,
     maxDrawdownLimitPercent: policy.maxDrawdownTolerancePercent,
   })
   if (result.equity.length < 2) throw new Error('這段期間沒有足夠的價格資料')
   const { rows } = toSavedRows(result)
   // Saved without the curve: too large to keep every day.
-  return { symbol, name, start, end: today, initialCapital: CAPITAL, outOfSampleStart: result.oosStart, round: 0, trials: result.trials, summary: summarizeComparison(result.rows), rows, equity: [] }
+  return { symbol, name, start, end, initialCapital: CAPITAL, outOfSampleStart: result.oosStart, round: 0, trials: result.trials, summary: summarizeComparison(result.rows), rows, equity: [] }
 }
+
+if (!research) {
+  // Only the failed backtests, over the same period as the day's others.
+  const results: { code: string; comparison?: Awaited<ReturnType<typeof compare>>; error?: string }[] = []
+  for (const item of toRetry) {
+    try {
+      results.push({ code: item.code, comparison: await compare(item.code, item.name, retryRun!.date) })
+      log(`補跑 ${item.code} ${item.name}：成功`)
+    } catch (e) {
+      results.push({ code: item.code, error: `回測失敗：${message(e)}` })
+      log(`補跑 ${item.code} ${item.name}：仍失敗（${message(e)}）`)
+    }
+  }
+  const run = withRetried(retryRun!, results, new Date().toISOString())
+  writeFileSync(OUT, JSON.stringify({ ...prev!, generatedAt: new Date().toISOString(), runs: prev!.runs.map((r) => (r.date === run.date ? run : r)) }))
+  log(`${OUT}：補跑 ${retryDate} 的 ${toRetry.length} 檔回測，${results.filter((r) => r.comparison).length} 檔成功`)
+  process.exit(0)
+}
+
+const { picks, skipped } = pickDaily(stocks, prev?.log ?? [], today, extra)
+if (!existsSync(ACTIVE)) skipped.push({ screenName: ACTIVE_CONSENSUS_SCREEN.screenName, reason: '沒有主動式 ETF 持股資料' })
+log(`${today}：${picks.map((p) => `${p.screenName} ${p.code}`).join('、')}`)
 
 const items: DailyItem[] = []
 for (const pick of picks) {

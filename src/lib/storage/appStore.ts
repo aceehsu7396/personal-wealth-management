@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware'
 import { upsertSnapshot } from '../calculations/netWorth'
 import { purgeCaches, setItemMakingRoom } from './cacheCleanup'
-import { applyDailyRun, type DailyRun } from '../research/dailyResearch'
+import { applyDailyRun, latestRetry, type DailyRun } from '../research/dailyResearch'
 import { defaultLibrary } from '../backtest/library'
 import {
   AppDataSchema,
@@ -181,6 +181,8 @@ interface AppStore extends AppData {
   setWeeklyDecisionDay: (day: number) => void
   // One day of the daily automatic research, saved as cards and comparisons.
   importDailyResearch: (run: DailyRun) => void
+  // An imported run's backtests redone later the same day (only those).
+  importDailyRetry: (run: DailyRun) => void
   setPaperRoutineRanAt: (at: string) => void
   addPaperAccount: (entry: Omit<PaperAccount, 'id' | 'createdAt'>) => string
   // Paper-account changes are computed by pure functions and saved whole.
@@ -250,6 +252,7 @@ function toAppData(state: AppData): AppData {
     strategyLibrary: state.strategyLibrary,
     tradingPrefs: state.tradingPrefs,
     dailyResearchImported: state.dailyResearchImported,
+    dailyResearchRetryImported: state.dailyResearchRetryImported,
     paperRoutineRanAt: state.paperRoutineRanAt,
     paperAccounts: state.paperAccounts,
     paperFunds: state.paperFunds,
@@ -580,7 +583,18 @@ export const useAppStore = create<AppStore>()(
         set((state) => {
           if (state.dailyResearchImported && run.date <= state.dailyResearchImported) return {}
           const cards = { library: state.strategyLibrary ?? defaultLibrary(state.compareSet), riskPercent: state.investmentPolicy.riskPerTradePercent }
-          return { ...applyDailyRun(state, run, new Date().toISOString(), () => crypto.randomUUID(), cards), dailyResearchImported: run.date }
+          return {
+            ...applyDailyRun(state, run, new Date().toISOString(), () => crypto.randomUUID(), cards),
+            dailyResearchImported: run.date,
+            // Its retried backtests came in with it.
+            dailyResearchRetryImported: latestRetry([run], state.dailyResearchRetryImported),
+          }
+        }),
+      importDailyRetry: (run) =>
+        set((state) => {
+          if (!run.retriedAt || run.retriedAt <= (state.dailyResearchRetryImported ?? '')) return {}
+          const cards = { library: state.strategyLibrary ?? defaultLibrary(state.compareSet), riskPercent: state.investmentPolicy.riskPerTradePercent }
+          return { ...applyDailyRun(state, run, new Date().toISOString(), () => crypto.randomUUID(), cards), dailyResearchRetryImported: run.retriedAt }
         }),
 
       addPaperAccount: (entry) => {

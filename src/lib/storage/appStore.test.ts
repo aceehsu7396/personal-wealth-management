@@ -92,6 +92,26 @@ describe('appStore storage', () => {
     expect(list.filter((c) => c.auto)).toHaveLength(1)
   })
 
+  it('adds the comparisons of backtests retried after the run was imported, once', async () => {
+    store.set('pfm:appData', JSON.stringify({ state: blank(), version: SCHEMA_VERSION }))
+    const { useAppStore } = await import('./appStore')
+    await useAppStore.persist.rehydrate()
+    const auto = { kind: 'stock', name: 'X', industry: '', fetchedAt: '2026-12-01T00:00:00Z' }
+    const comparison = { symbol: 'TW:8114', name: '', start: '', end: '', initialCapital: 1, outOfSampleStart: null, round: 0, trials: 1, rows: [], summary: { kind: 'none', headline: '', details: [], ranking: [] }, equity: [] }
+    const item = { screenId: 'value', screenName: '價值', code: '8114', name: 'X', auto, rating: 'caution' }
+    const s = useAppStore.getState()
+    s.importDailyResearch({ date: '2026-12-01', skipped: [], items: [{ ...item, error: '回測失敗：x' }] } as never)
+    expect(useAppStore.getState().strategyComparisons).toHaveLength(0)
+    const retry = { date: '2026-12-01', skipped: [], items: [{ ...item, comparison }], retriedAt: '2026-12-01T05:00:00Z', retried: ['8114'] } as never
+    s.importDailyRetry(retry)
+    s.importDailyRetry(retry)
+    const st = useAppStore.getState()
+    expect(st.strategyComparisons).toHaveLength(1)
+    expect(st.strategyComparisons[0]).toMatchObject({ symbol: 'TW:8114', auto: { screen: '價值', date: '2026-12-01' } })
+    expect(st.stockTheses).toHaveLength(1)
+    expect(st.dailyResearchRetryImported).toBe('2026-12-01T05:00:00Z')
+  })
+
   it("keeps the daily research's runs apart from the cap on yours, and drops them with their card", async () => {
     store.set('pfm:appData', JSON.stringify({ state: blank(), version: SCHEMA_VERSION }))
     const { useAppStore } = await import('./appStore')

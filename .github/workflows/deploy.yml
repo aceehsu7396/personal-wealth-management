@@ -20,6 +20,10 @@ on:
         description: 看門狗補跑（每日研究照常判斷是否該做）
         type: boolean
         default: false
+      retry_date:
+        description: 只補跑這一天失敗的回測（YYYY-MM-DD，留空不補）
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -95,12 +99,14 @@ jobs:
       # library template backtested for those rated 留意 or better.
       # GitHub often starts schedules hours late and may drop one, so every
       # scheduled run tries; the first one on a Taiwan date does the day's
-      # research and the rest skip it.
+      # research and the rest only redo its backtests that failed (證交所
+      # sending a web page instead of prices, say).
       - name: Daily automatic research
-        if: github.event_name == 'schedule' || inputs.research || inputs.auto
+        if: github.event_name == 'schedule' || inputs.research || inputs.auto || inputs.retry_date != ''
         run: npx tsx scripts/daily-research.mts
         env:
           FORCE_RESEARCH: ${{ inputs.research && '1' || '' }}
+          RETRY_DATE: ${{ inputs.retry_date }}
         continue-on-error: true
       # Is every file as new as it should be? Anything late has its script
       # run once more here; the watchdog workflow keeps retrying and only

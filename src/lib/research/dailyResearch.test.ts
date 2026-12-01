@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { StockRow } from '../screener/stockData'
 import type { StockThesis, StrategyComparison } from '../storage/schema'
 import type { AutoResearch } from './autoResearch'
-import { applyDailyRun, researchDue, MAX_AUTO_COMPARISONS, mergeRuns, pickDaily, qualifies, runsToImport, type DailyComparison, type DailyRun } from './dailyResearch'
+import { applyDailyRun, failedBacktests, latestRetry, retriesToImport, withRetried, researchDue, MAX_AUTO_COMPARISONS, mergeRuns, pickDaily, qualifies, runsToImport, type DailyComparison, type DailyRun } from './dailyResearch'
 import { blankThesis } from './batchResearch'
 
 const row = (code: string, over: Partial<StockRow> = {}): StockRow => ({
@@ -193,5 +193,49 @@ describe('applyDailyRun', () => {
     const again = applyDailyRun({ ...out, strategyComparisons: [] }, { ...run, date: '2026-11-22' }, 'now', newId, cards)
     expect(again.tradingStrategies).toHaveLength(1)
     expect(again.backtestRuns).toHaveLength(1)
+  })
+})
+
+describe('retrying failed backtests', () => {
+  const auto = { kind: 'stock', name: 'X', industry: '', fetchedAt: 'z' } as unknown as AutoResearch
+  const comparison = (symbol: string): DailyComparison =>
+    ({ symbol, name: '', start: '', end: '', initialCapital: 1, outOfSampleStart: null, round: 0, trials: 1, rows: [], summary: { kind: 'none', headline: '', details: [], ranking: [] }, equity: [] }) as DailyComparison
+  const run: DailyRun = {
+    date: '2026-12-01',
+    skipped: [],
+    items: [
+      { screenId: 'value', screenName: '價值', code: '8114', name: '振樺電', auto, rating: 'caution', error: '回測失敗：Unexpected token' },
+      { screenId: 'growth', screenName: '成長', code: '2305', name: '全友', auto, rating: 'strong', error: '回測失敗：Unexpected token' },
+      { screenId: 'large', screenName: '大型權值', code: '2330', name: '台積電', auto, rating: 'strong', comparison: comparison('TW:2330') },
+      { screenId: 'income', screenName: '高股息', code: '2412', name: '中華電', auto, rating: 'weak' },
+      { screenId: 'momentum', screenName: '動能', code: '3008', name: '大立光', error: '體檢失敗：額度用完' },
+    ],
+  }
+
+  it('finds only the qualifying stocks whose backtest failed', () => {
+    expect(failedBacktests(run).map((i) => i.code)).toEqual(['8114', '2305'])
+  })
+
+  it('puts a retried comparison in and keeps a new failure', () => {
+    const out = withRetried(run, [{ code: '8114', comparison: comparison('TW:8114') }, { code: '2305', error: '回測失敗：逾時' }], '2026-12-01T05:00:00Z')
+    expect(out.items[0].comparison?.symbol).toBe('TW:8114')
+    expect(out.items[0].error).toBeUndefined()
+    expect(out.items[1].error).toBe('回測失敗：逾時')
+    expect(out.retried).toEqual(['8114'])
+    expect(out.retriedAt).toBe('2026-12-01T05:00:00Z')
+    expect(failedBacktests(out).map((i) => i.code)).toEqual(['2305'])
+  })
+
+  it('imports only the retried comparisons of runs already imported, once', () => {
+    const retried = withRetried(run, [{ code: '8114', comparison: comparison('TW:8114') }], '2026-12-01T05:00:00Z')
+    const file = { generatedAt: '', runs: [retried], log: [] }
+    const got = retriesToImport(file, '2026-12-01', undefined)
+    expect(got).toHaveLength(1)
+    expect(got[0].items.map((i) => i.code)).toEqual(['8114'])
+    expect(retriesToImport(file, '2026-12-01', '2026-12-01T05:00:00Z')).toEqual([])
+    // Not imported yet: the normal import brings it in whole.
+    expect(retriesToImport(file, '2026-11-30', undefined)).toEqual([])
+    expect(retriesToImport(file, undefined, undefined)).toEqual([])
+    expect(latestRetry([run, retried], undefined)).toBe('2026-12-01T05:00:00Z')
   })
 })
