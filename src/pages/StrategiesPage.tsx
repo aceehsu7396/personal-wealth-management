@@ -1,15 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useState } from 'react'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { cardFromTemplate, LIBRARY_CATEGORIES, LIBRARY_CATEGORY_LABELS, libraryCategory, restoreBuiltIns, useLibrary, type LibraryCategory } from '../lib/backtest/library'
 import { findDuplicate } from '../lib/backtest/cardGroups'
-import { StrategyCardList } from '../components/strategy/StrategyCardList'
 import { SimGuide } from '../components/SimGuide'
 import { useAppStore } from '../lib/storage/appStore'
-import { STRATEGY_TEMPLATES, formatSymbol, parseSymbolList, resolveParams } from '../lib/backtest/templates'
+import { STRATEGY_TEMPLATES, formatSymbol, resolveParams } from '../lib/backtest/templates'
 import { PAPER_RULES, WEEKLY_PAPER_RULES } from '../lib/calculations/strategyProgress'
 import { Disclosure, PageHeader, primaryButton, SegmentedFilter } from '../components/ui'
-import { StrategyForm, type StrategyFormValues, type TemplateFormValues } from '../components/forms/StrategyForm'
-import { StrategyTemplateSchema, type LibraryTemplate } from '../lib/storage/schema'
+import { StrategyForm, type TemplateFormValues } from '../components/forms/StrategyForm'
+import type { LibraryTemplate } from '../lib/storage/schema'
 
 const cardClass =
   'mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800'
@@ -19,41 +18,8 @@ export function StrategiesPage() {
   const strategies = useAppStore((s) => s.tradingStrategies)
   const policy = useAppStore((s) => s.investmentPolicy)
   const addTradingStrategy = useAppStore((s) => s.addTradingStrategy)
-  const updateTradingStrategy = useAppStore((s) => s.updateTradingStrategy)
-
-  // null = form closed, 'new' = creating, otherwise the id being edited
   const navigate = useNavigate()
-  // From a research card: ?new=discretionary (or ma_cross)&symbols=TW:2317&name=…
-  const [search, setSearch] = useSearchParams()
-  const newTemplate = StrategyTemplateSchema.safeParse(search.get('new'))
-  const [draft] = useState<Partial<StrategyFormValues> | undefined>(() =>
-    newTemplate.success
-      ? {
-          template: newTemplate.data,
-          name: search.get('name') ?? '',
-          symbols: parseSymbolList(search.get('symbols') ?? ''),
-          // Opened from a research card: the card judged the company.
-          edge:
-            newTemplate.data === 'discretionary'
-              ? '基本面錯價：研究卡判斷公司品質與合理價，只在價格低於合理價時分批買進'
-              : newTemplate.data === 'ma_cross' && search.get('symbols')
-                ? '研究卡選出的好公司，用均線趨勢決定進出，避開長期下跌段'
-                : undefined,
-          entryRules:
-            newTemplate.data === 'discretionary'
-              ? '研究卡結論為「值得投資」、現價進入買進區時，依進出場建議分 3 批建倉（每批受每筆風險限制）'
-              : undefined,
-          exitRules:
-            newTemplate.data === 'discretionary' ? '研究卡建議減碼或出清、論點失效，或觸及建議停損' : undefined,
-        }
-      : undefined,
-  )
-  const [editing, setEditing] = useState<string | null>(draft ? 'new' : null)
-  const formRef = useRef<HTMLDivElement>(null)
-  // The card form sits at the top: bring it into view when opened from a card below.
-  useEffect(() => {
-    if (editing) formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  }, [editing])
+  const { search } = useLocation()
   const [libraryOpen, setLibraryOpen] = useState(true)
   const [libEditing, setLibEditing] = useState<string | null>(null)
   const [pendingLibDelete, setPendingLibDelete] = useState<string | null>(null)
@@ -65,14 +31,14 @@ export function StrategiesPage() {
   const currentCategory = category ?? LIBRARY_CATEGORIES.find((c) => countOf(c) > 0) ?? 'all'
   const shownLibrary = currentCategory === 'all' ? library : library.filter((t) => libraryCategory(t) === currentCategory)
   const missingBuiltIns = restoreBuiltIns(library).length - library.length
-  const editingStrategy = editing && editing !== 'new' ? strategies.find((s) => s.id === editing) : undefined
 
   function applyTemplate(t: LibraryTemplate, thenCompare: boolean) {
     const draft = cardFromTemplate(t, t.symbols, Math.min(policy.riskPerTradePercent, 1))
     // 套用並比較 reuses an identical card; 套用 always makes one, as asked.
     const same = thenCompare ? findDuplicate(strategies, draft) : undefined
     const id = same?.id ?? addTradingStrategy(draft)
-    if (thenCompare) navigate(`/sim/compare?strategy=${id}`)
+    // Cards live on 比較與回測: show the new one there.
+    navigate(thenCompare ? `/sim/compare?strategy=${id}` : `/sim/compare?card=${id}`)
   }
 
   function saveTemplate(values: TemplateFormValues) {
@@ -81,21 +47,21 @@ export function StrategiesPage() {
     setLibEditing(null)
   }
 
-  function handleSubmit(values: StrategyFormValues) {
-    if (editingStrategy) updateTradingStrategy(editingStrategy.id, values)
-    else addTradingStrategy({ ...values, status: 'dev' })
-    setEditing(null)
-    if (draft) setSearch({}, { replace: true })
-  }
+  // Cards moved to 比較與回測 (2026-12-02): old ?card= and ?new= links follow them.
+  const params = new URLSearchParams(search)
+  if (params.has('card') || params.has('new')) return <Navigate to={`/sim/compare${search}`} replace />
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-10">
       <PageHeader
-        title="範本庫與策略卡"
+        title="範本庫"
         summary={
           <>
-            範本庫存放寫好的策略範本，由你新增、修改、決定哪些納入比較；套用到個股就成為策略卡：優勢、進出場規則、每筆風險。流程是「開發中 → 回測通過 → 虛擬交易 {PAPER_RULES.months} 個月、
-            {PAPER_RULES.fills} 筆（週頻 {WEEKLY_PAPER_RULES.fills} 筆）→ 實單」，兩關都過才能改成實單。說明見手冊{' '}
+            存放寫好的策略範本，由你新增、修改、決定哪些納入比較；套用到個股就成為策略卡。策略卡和每次回測的結果都在
+            <Link to="/sim/compare" className="font-medium text-indigo-700 hover:underline dark:text-indigo-400">
+              比較與回測
+            </Link>
+            下方。流程是「開發中 → 回測通過 → 虛擬交易 {PAPER_RULES.months} 個月、{PAPER_RULES.fills} 筆（週頻 {WEEKLY_PAPER_RULES.fills} 筆）→ 實單」。說明見手冊{' '}
             <Link to="/handbook/10" className="font-medium text-indigo-700 hover:underline dark:text-indigo-400">
               10 交易策略開發與回測
             </Link>
@@ -103,31 +69,13 @@ export function StrategiesPage() {
           </>
         }
         action={
-          <button type="button" onClick={() => setEditing('new')} className={primaryButton}>
-            新增策略卡
+          <button type="button" onClick={() => setLibEditing('new')} className={primaryButton}>
+            新增範本
           </button>
         }
       />
 
       <SimGuide />
-
-      {editing && (
-        <div ref={formRef} className={cardClass}>
-          <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-            {editingStrategy ? `編輯策略卡：${editingStrategy.name}` : '新增策略卡'}
-          </h2>
-          <div className="mt-4">
-            <StrategyForm
-              key={editing}
-              initial={editingStrategy}
-              draft={editing === 'new' ? draft : undefined}
-              defaultRiskPercent={policy.riskPerTradePercent}
-              onSubmit={handleSubmit}
-              onCancel={() => setEditing(null)}
-            />
-          </div>
-        </div>
-      )}
 
       <div className={cardClass}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -138,9 +86,6 @@ export function StrategiesPage() {
                 還原 {missingBuiltIns} 個內建範本
               </button>
             )}
-            <button type="button" onClick={() => setLibEditing('new')} className={linkClass}>
-              ＋ 新增範本
-            </button>
             <button type="button" onClick={() => setLibraryOpen((v) => !v)} className={linkClass}>
               {libraryOpen ? '收合' : '展開'}
             </button>
@@ -151,7 +96,7 @@ export function StrategiesPage() {
           <Link to="/sim/compare" className="font-medium text-indigo-700 hover:underline dark:text-indigo-400">
             比較與回測
           </Link>
-          一起回測（{inCompare} 個）；套用後成為你的策略卡（開發中）。建議第一次從「0050 均線趨勢」開始。
+          一起回測（{inCompare} 個）；套用後成為你的策略卡（開發中），列在比較與回測下方。建議第一次從「0050 均線趨勢」開始。
         </p>
         {libEditing && (
           <div className="mt-4 rounded-md border border-indigo-200 p-4 dark:border-indigo-800">
@@ -260,9 +205,6 @@ export function StrategiesPage() {
         )}
       </div>
 
-      <h2 className="mt-10 text-lg font-semibold text-gray-900 dark:text-gray-100">我的策略卡（{strategies.length}）</h2>
-      <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">套用範本或從比較與回測建立的個股策略：開發中 → 回測通過 → 虛擬交易 → 實單。按卡名展開完整內容。</p>
-      <StrategyCardList onEdit={setEditing} focusId={search.get('card')} />
     </div>
   )
 }

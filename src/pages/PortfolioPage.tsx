@@ -232,7 +232,7 @@ export function PortfolioPage() {
                             </Link>
                           )}
                           {v.holding.strategyId && (
-                            <Link to="/sim/strategies" className="font-medium text-indigo-700 hover:underline dark:text-indigo-400">
+                            <Link to={`/sim/compare?card=${v.holding.strategyId}`} className="font-medium text-indigo-700 hover:underline dark:text-indigo-400">
                               策略卡 →
                             </Link>
                           )}

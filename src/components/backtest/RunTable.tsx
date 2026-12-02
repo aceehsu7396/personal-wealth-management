@@ -70,7 +70,7 @@ export function RunTable({ lines, showName = true }: { lines: RunLine[]; showNam
                   {showName && (
                     <td className={`${tdClass} whitespace-normal`}>
                       {l.cardId ? (
-                        <Link to={`/sim/strategies?card=${l.cardId}`} className="font-medium text-gray-900 hover:underline dark:text-gray-100">
+                        <Link to={`/sim/compare?card=${l.cardId}`} className="font-medium text-gray-900 hover:underline dark:text-gray-100">
                           {l.name}
                         </Link>
                       ) : (

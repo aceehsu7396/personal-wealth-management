@@ -91,7 +91,7 @@ function StrategyLinks({ thesis }: { thesis: Pick<StockThesis, 'id' | 'ticker' |
           : using.map((s, i) => (
               <span key={s.id}>
                 {i > 0 && '、'}
-                <Link to="/sim/strategies" className={linkClass}>
+                <Link to={`/sim/compare?card=${s.id}`} className={linkClass}>
                   {s.name}
                 </Link>
                 （{STRATEGY_STATUS_LABELS[s.status]}）
@@ -100,10 +100,10 @@ function StrategyLinks({ thesis }: { thesis: Pick<StockThesis, 'id' | 'ticker' |
       </p>
       <p className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
         <span>建立策略卡：</span>
-        <Link to={`/sim/strategies?new=discretionary&symbols=${symbol}&name=${name('')}`} className={linkClass}>
+        <Link to={`/sim/compare?new=discretionary&symbols=${symbol}&name=${name('')}`} className={linkClass}>
           基本面分批（自訂）
         </Link>
-        <Link to={`/sim/strategies?new=ma_cross&symbols=${symbol}&name=${name(' 均線趨勢')}`} className={linkClass}>
+        <Link to={`/sim/compare?new=ma_cross&symbols=${symbol}&name=${name(' 均線趨勢')}`} className={linkClass}>
           均線趨勢（可回測）
         </Link>
       </p>

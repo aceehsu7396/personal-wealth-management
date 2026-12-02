@@ -19,7 +19,7 @@ import { compareEntriesOf, useLibrary, withCompareSet } from '../lib/backtest/li
 import { findDuplicate } from '../lib/backtest/cardGroups'
 import { cardDraftOf, entryLabel, runDraftOf } from '../lib/backtest/comparisonCard'
 import { DEFAULT_DECISION_DAY, WEEKDAY_LABELS } from '../lib/backtest/weekly'
-import { RunRecords } from '../components/backtest/RunRecords'
+import { StrategyCardsSection } from '../components/strategy/StrategyCardsSection'
 import { FewTradesPanel } from '../components/backtest/FewTradesPanel'
 import { thesisForCode } from '../lib/research/strategyLink'
 import { VERDICT_LABELS } from '../lib/calculations/thesisScoring'
@@ -318,7 +318,7 @@ function ComparePage() {
         title="比較與回測"
         summary={
           <>
-            一鍵用範本庫勾選的範本（或一張策略卡）回測同一組標的 {YEARS} 年：收盤判斷、隔日開盤成交，計入手續費與證交稅，台股自動還原除權息。用同一條過關規則（樣本外勝過買進持有，或以少賠勝出）比較，再對想用的範本按「深入檢驗」。說明見手冊{' '}
+            一鍵用範本庫勾選的範本（或一張策略卡）回測同一組標的 {YEARS} 年：收盤判斷、隔日開盤成交，計入手續費與證交稅，台股自動還原除權息。用同一條過關規則（樣本外勝過買進持有，或以少賠勝出）比較，再對想用的範本按「深入檢驗」。你的策略卡與每次回測在本頁下方。說明見手冊{' '}
             <Link to="/handbook/10" className="font-medium text-indigo-700 hover:underline dark:text-indigo-400">
               10 §6、§6.5
             </Link>
@@ -623,14 +623,14 @@ function ComparePage() {
                                 (() => {
                                   if (cards[r.entry.key])
                                     return (
-                                      <Link to={`/sim/strategies?card=${cards[r.entry.key]}`} className={`${linkClass} whitespace-normal`}>
+                                      <Link to={`/sim/compare?card=${cards[r.entry.key]}`} className={`${linkClass} whitespace-normal`}>
                                         {reused[r.entry.key] ? `已有相同策略卡「${reused[r.entry.key]}」，回測已存入` : '已建立策略卡'}
                                       </Link>
                                     )
                                   // A card made earlier (by hand or by the daily research).
                                   const existing = findDuplicate(strategies, cardDraftOf(current, r, library, policy.riskPerTradePercent))
                                   return existing ? (
-                                    <Link to={`/sim/strategies?card=${existing.id}`} className={`${linkClass} whitespace-normal`}>
+                                    <Link to={`/sim/compare?card=${existing.id}`} className={`${linkClass} whitespace-normal`}>
                                       已有策略卡「{existing.name}」
                                     </Link>
                                   ) : (
@@ -728,7 +728,7 @@ function ComparePage() {
         </div>
       )}
 
-      <RunRecords symbols={symbols} />
+      <StrategyCardsSection pinSymbols={symbols} />
     </div>
   )
 }

@@ -13,7 +13,7 @@ export const GROUP_BY_LABELS: Record<GroupBy, string> = { symbol: '標的', stat
 
 type CardLike = Pick<TradingStrategy, 'template' | 'params' | 'symbols' | 'cadence' | 'decisionDay'>
 
-const symbolSet = (symbols: string[]) => [...symbols].sort().join(',')
+export const symbolSet = (symbols: string[]) => [...symbols].sort().join(',')
 
 // Same template, parameters, symbols and cadence: the same strategy.
 export const cardKey = (c: CardLike) => {
@@ -55,6 +55,8 @@ export interface CardGroup {
   // Holds a live or paper card: shown open when there are many groups.
   active: boolean
   retired: boolean
+  // The symbols being compared right now: listed first and shown open.
+  pinned?: boolean
 }
 
 export function symbolLabel(symbols: string[], names: Record<string, string>): string {
@@ -139,4 +141,14 @@ export function symbolNames(state: {
   for (const a of state.paperAccounts) for (const p of a.positions) put(p.symbol, p.name)
   for (const h of state.holdings) put(`${h.currency === 'USD' ? 'US' : 'TW'}:${h.ticker}`, h.name)
   return out
+}
+
+// On the compare page, the group of the symbols being compared goes first
+// (symbol grouping only; other groupings keep their order).
+export function pinGroup(groups: CardGroup[], symbols: string[]): CardGroup[] {
+  if (symbols.length === 0) return groups
+  const key = symbolSet(symbols)
+  const i = groups.findIndex((g) => !g.retired && g.key === key)
+  if (i < 0) return groups
+  return [{ ...groups[i], pinned: true }, ...groups.slice(0, i), ...groups.slice(i + 1)]
 }

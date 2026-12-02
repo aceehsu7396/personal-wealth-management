@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { BacktestRun, PaperAccount, TradingStrategy } from '../storage/schema'
-import { cardKey, cleanupSuggestions, findDuplicate, groupCards, symbolNames } from './cardGroups'
+import { cardKey, cleanupSuggestions, findDuplicate, groupCards, pinGroup, symbolNames } from './cardGroups'
 
 const card = (id: string, symbols: string[], status: TradingStrategy['status'] = 'dev', extra: Partial<TradingStrategy> = {}): TradingStrategy => ({
   id,
@@ -51,6 +51,15 @@ describe('card groups', () => {
     expect(g[0].cards.map((c) => c.id)).toEqual(['b', 'a'])
     expect(g[0].summary).toBe('2 張：虛擬交易 1、開發中 1（開發中有 1 張回測通過）')
     expect(g.at(-1)).toMatchObject({ retired: true, summary: '1 張' })
+  })
+
+  it('pins the compared symbols first, in any order, and leaves the rest alone', () => {
+    const g = groupCards(cards, 'symbol', ctx)
+    const pinned = pinGroup(g, ['TW:00646', 'TW:0050'])
+    expect(pinned.map((x) => x.label)).toEqual(['0050、00646', '2330 台積電', '0050', '已停用'])
+    expect(pinned[0].pinned).toBe(true)
+    expect(pinGroup(g, ['TW:9999'])).toBe(g)
+    expect(pinGroup(g, [])).toBe(g)
   })
 
   it('groups by status and by template', () => {

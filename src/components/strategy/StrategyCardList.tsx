@@ -6,7 +6,7 @@ import { STRATEGY_STATUS_LABELS, STRATEGY_TEMPLATES, resolveParams } from '../..
 import { latestRunLine, liveGate, paperRulesFor, runsOf } from '../../lib/calculations/strategyProgress'
 import { RunTable } from '../backtest/RunTable'
 import { cadenceLabel } from '../../lib/backtest/weekly'
-import { GROUP_BY_LABELS, cleanupSuggestions, groupCards, symbolLabel, symbolNames, type GroupBy } from '../../lib/backtest/cardGroups'
+import { GROUP_BY_LABELS, cleanupSuggestions, groupCards, pinGroup, symbolLabel, symbolNames, type GroupBy } from '../../lib/backtest/cardGroups'
 import { todayIsoDate } from '../../lib/market/twse'
 import { StrategyResearchLinks } from '../research/StrategyResearchLinks'
 import { inputClass } from '../forms/FormField'
@@ -45,12 +45,14 @@ interface Props {
   onEdit: (id: string) => void
   // A card to open and scroll to (?card=id).
   focusId?: string | null
+  // The symbols being compared: their group goes first and opens.
+  pinSymbols?: string[]
 }
 
-// 我的策略卡, sorted into groups (by symbol, status or template) so the
+// 我的策略卡 (on 比較與回測), sorted into groups (by symbol, status or template) so the
 // list stays readable as comparisons add cards; each card is one line
 // until opened.
-export function StrategyCardList({ onEdit, focusId }: Props) {
+export function StrategyCardList({ onEdit, focusId, pinSymbols = [] }: Props) {
   const strategies = useAppStore((s) => s.tradingStrategies)
   const runs = useAppStore((s) => s.backtestRuns)
   const accounts = useAppStore((s) => s.paperAccounts)
@@ -74,12 +76,13 @@ export function StrategyCardList({ onEdit, focusId }: Props) {
   const shown = strategies.filter(
     (s) => (filter === 'all' || s.status === filter) && (!q || s.name.toUpperCase().includes(q) || s.symbols.some((x) => x.toUpperCase().includes(q) || (names[x] ?? '').includes(query.trim()))),
   )
-  const groups = groupCards(shown, by, { runs, accounts, names })
+  const grouped = groupCards(shown, by, { runs, accounts, names })
+  const groups = by === 'symbol' ? pinGroup(grouped, pinSymbols) : grouped
   const live = groups.filter((g) => !g.retired)
   const suggestions = cleanupSuggestions(strategies, runs, accounts, today)
   // Few groups: all open. Many: those with live or paper cards, and any
   // the search or a link points at.
-  const openByDefault = (g: (typeof groups)[number]) => !g.retired && (live.length <= 3 || g.active || q !== '' || g.cards.some((c) => c.id === focusId))
+  const openByDefault = (g: (typeof groups)[number]) => !g.retired && (g.pinned || live.length <= 3 || g.active || q !== '' || g.cards.some((c) => c.id === focusId))
   const isOpen = (g: (typeof groups)[number]) => toggled[`${by}:${g.key}`] ?? openByDefault(g)
 
   useEffect(() => {
@@ -235,7 +238,7 @@ export function StrategyCardList({ onEdit, focusId }: Props) {
     )
   }
 
-  if (strategies.length === 0) return <p className={`mt-3 ${mutedClass}`}>還沒有策略卡：從上方範本庫「套用」，或在比較與回測的結果「建立策略卡」。</p>
+  if (strategies.length === 0) return <p className={`mt-3 ${mutedClass}`}>還沒有策略卡：從範本庫「套用」，或在上方比較結果按「建立策略卡」。</p>
 
   return (
     <div className="mt-3">
@@ -300,6 +303,7 @@ export function StrategyCardList({ onEdit, focusId }: Props) {
                 <span className="text-sm font-semibold text-gray-900 dark:text-gray-100">
                   {open ? '▾' : '▸'} {g.label}
                 </span>
+                {g.pinned && <span className="rounded bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300">目前比較的標的</span>}
                 <span className={mutedClass}>{g.summary}</span>
               </button>
               {open && <ul className="border-t border-gray-100 px-4 dark:border-gray-700">{g.cards.map(row)}</ul>}

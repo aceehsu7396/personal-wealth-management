@@ -68,7 +68,7 @@ export const ARCH_NODES: Record<string, ArchNode> = {
   strategy: {
     id: 'strategy',
     title: '範本庫與策略卡',
-    what: '範本庫存放你維護的策略範本；套用到個股成為策略卡：範本與參數、標的、優勢、進出場規則、每筆風險。',
+    what: '範本庫存放你維護的策略範本；套用到個股成為策略卡：範本與參數、標的、優勢、進出場規則、每筆風險。策略卡和它的回測列在比較與回測頁下方。',
     why: '沒有寫下來的規則無法回測、也無法檢討；策略卡是交易部位每一筆實單的依據。',
     page: { to: '/sim/strategies', label: '模擬交易・範本庫' },
     handbook: { slug: '10', label: '10 交易策略開發與回測' },
