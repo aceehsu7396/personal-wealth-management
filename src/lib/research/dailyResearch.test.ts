@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { StockRow } from '../screener/stockData'
 import type { StockThesis, StrategyComparison } from '../storage/schema'
 import type { AutoResearch } from './autoResearch'
-import { applyDailyRun, failedBacktests, latestRetry, retriesToImport, withRetried, researchDue, MAX_AUTO_COMPARISONS, mergeRuns, pickDaily, qualifies, runsToImport, type DailyComparison, type DailyRun } from './dailyResearch'
+import { applyDailyRun, failedBacktests, latestRetry, replaceRun, retriesToImport, withContinued, withRetried, PICKS_PER_SCREEN, researchDue, MAX_AUTO_COMPARISONS, mergeRuns, pickDaily, qualifies, runsToImport, type DailyComparison, type DailyRun } from './dailyResearch'
 import { blankThesis } from './batchResearch'
 
 const row = (code: string, over: Partial<StockRow> = {}): StockRow => ({
@@ -29,11 +29,23 @@ const row = (code: string, over: Partial<StockRow> = {}): StockRow => ({
 describe('pickDaily', () => {
   const stocks = [row('1101', { marketCap: 3000 }), row('1102', { marketCap: 2000 }), row('1103', { marketCap: 1000 }), row('0050', { isEtf: true, industry: 'ETF' })]
 
-  it('picks one per screen, never the same stock twice in a day', () => {
+  it('picks up to three per screen, never the same stock twice in a day', () => {
     const { picks } = pickDaily(stocks, [], '2026-11-20')
     const codes = picks.map((p) => p.code)
     expect(new Set(codes).size).toBe(codes.length)
     expect(picks.find((p) => p.screenId === 'etf-momentum')?.code).toBe('0050')
+    expect(PICKS_PER_SCREEN).toBe(3)
+  })
+
+  it('takes turns by rank: each screen\'s first before any second', () => {
+    const many = Array.from({ length: 40 }, (_, i) => row(String(2000 + i), { marketCap: 5000 - i, tradeValue: 100 - i }))
+    const extra = [
+      { screenId: 'a', screenName: 'A', candidates: [row('9001'), row('9002'), row('9003'), row('9004')] },
+      { screenId: 'b', screenName: 'B', candidates: [row('9101'), row('9102'), row('9103')] },
+    ]
+    const { picks } = pickDaily(many, [], '2026-11-20', extra, [])
+    expect(picks.map((p) => p.code)).toEqual(['9001', '9101', '9002', '9102', '9003', '9103'])
+    expect(pickDaily(many, [], '2026-11-20', extra, [], 1).picks.map((p) => p.code)).toEqual(['9001', '9101'])
   })
 
   it('skips stocks researched in the last 30 days', () => {
@@ -49,8 +61,7 @@ describe('pickDaily', () => {
   it('adds the active ETF consensus as the last screen', () => {
     const extra = [{ screenId: 'active-consensus', screenName: '主動 ETF 共識', candidates: [row('1101'), row('2330'), row('2454')] }]
     const { picks } = pickDaily(stocks, [{ code: '2330', date: '2026-11-19' }], '2026-11-20', extra)
-    const last = picks.at(-1)!
-    expect(last.screenId).toBe('active-consensus')
+    const last = picks.find((p) => p.screenId === 'active-consensus')!
     // 1101 went to an earlier screen today, 2330 was researched yesterday.
     expect(last.code).toBe('2454')
     expect(pickDaily(stocks, [], '2026-11-20', [{ ...extra[0], candidates: [] }]).skipped.at(-1)).toEqual({ screenName: '主動 ETF 共識', reason: '今天沒有符合的標的' })
@@ -129,7 +140,8 @@ describe('applyDailyRun', () => {
       skipped: [],
       items: [
         { screenId: 'large', screenName: '大型權值', code: '2330', name: '台積電', auto: auto('2026-11-20T00:00:00Z'), rating: 'strong', comparison: comparison('TW:2330') },
-        { screenId: 'value', screenName: '價值', code: '2882', name: '國泰金', auto: auto('2026-11-20T00:00:00Z'), rating: 'weak' },
+        { screenId: 'value', screenName: '價值', code: '2882', name: '國泰金', auto: auto('2026-11-20T00:00:00Z'), rating: 'caution' },
+        { screenId: 'income', screenName: '高股息', code: '2412', name: '中華電', auto: auto('2026-11-20T00:00:00Z'), rating: 'weak' },
         { screenId: 'growth', screenName: '成長', code: '3008', name: '大立光', error: '額度用完' },
       ],
     }
@@ -143,6 +155,9 @@ describe('applyDailyRun', () => {
     const added = out.stockTheses.find((t) => t.ticker === '2882')!
     expect(added.autoOrigin).toEqual({ screen: '價值', date: '2026-11-20' })
     expect(added.verdict).toBeUndefined()
+    // 偏弱: no card unless asked for (今日研究's 建立研究卡).
+    expect(out.stockTheses.some((t) => t.ticker === '2412')).toBe(false)
+    expect(applyDailyRun(data({}), run, 'now', newId, cards, ['2412']).stockTheses.map((t) => t.ticker)).toEqual(['2330', '2882', '2412'])
     expect(out.strategyComparisons).toHaveLength(1)
     expect(out.strategyComparisons[0]).toMatchObject({ symbol: 'TW:2330', thesisId: 't1', auto: { screen: '大型權值', date: '2026-11-20' } })
   })
@@ -224,6 +239,21 @@ describe('retrying failed backtests', () => {
     expect(out.retried).toEqual(['8114'])
     expect(out.retriedAt).toBe('2026-12-01T05:00:00Z')
     expect(failedBacktests(out).map((i) => i.code)).toEqual(['2305'])
+  })
+
+  it('continues the pending stocks: adds them, logs them once and imports them', () => {
+    const base: DailyRun = { ...run, pending: [{ screenId: 'value', screenName: '價值', code: '1101', name: '台泥' }, { screenId: 'growth', screenName: '成長', code: '6416', name: '瑞祺電通' }] }
+    const done = [{ screenId: 'value', screenName: '價值', code: '1101', name: '台泥', auto, rating: 'weak' as const }]
+    const out = withContinued(base, done, base.pending!.slice(1), '2026-12-01T06:00:00Z')
+    expect(out.items.map((i) => i.code)).toContain('1101')
+    expect(out.pending?.map((p) => p.code)).toEqual(['6416'])
+    expect(out.retried).toEqual(['1101'])
+    expect(withContinued(out, [], [], 'later').pending).toBeUndefined()
+    const file = replaceRun({ generatedAt: '', runs: [base], log: base.items.map((i) => ({ code: i.code, date: base.date })) }, out, 'g')
+    expect(file.log.filter((l) => l.code === '1101')).toHaveLength(1)
+    expect(file.log).toHaveLength(base.items.length + 1)
+    // Imported without a backtest: the site lists it and keeps the health check.
+    expect(retriesToImport(file, '2026-12-01', undefined)[0].items.map((i) => i.code)).toEqual(['1101'])
   })
 
   it('imports only the retried comparisons of runs already imported, once', () => {

@@ -32,6 +32,7 @@ import { PaperHowTo } from '../components/PaperHowTo'
 import { Field, inputClass } from '../components/forms/FormField'
 import { PageHeader, primaryButton, secondaryButton } from '../components/ui'
 import type { AssistantItem, PaperAccount, PaperFunds, PaperOrder } from '../lib/storage/schema'
+import { needsFund, paperAccountDraft } from '../lib/paper/join'
 
 const cardClass =
   'mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800'
@@ -138,7 +139,7 @@ function CreateAccount({ defaultStrategyId, onCreate }: { defaultStrategyId: str
   const [capital, setCapital] = useState(1_000_000)
   const [strategyId, setStrategyId] = useState(defaultStrategyId)
   const strategy = strategies.find((s) => s.id === strategyId)
-  const needsFund = funds[market] === undefined && !paperAccounts.some((a) => a.market === market)
+  const fundNeeded = needsFund(paperAccounts, market, funds)
 
   function chooseStock(key: string) {
     setStock(key)
@@ -179,7 +180,7 @@ function CreateAccount({ defaultStrategyId, onCreate }: { defaultStrategyId: str
           <option value="US">美股（美元，手動輸入價格）</option>
         </select>
       </Field>
-      {needsFund && (
+      {fundNeeded && (
         <Field label={`${market === 'TW' ? '台股' : '美股'}現金池的投入資金`}>
           <input type="number" step="10000" className={inputClass} value={capital} onChange={(e) => setCapital(Number(e.target.value))} />
           <span className="mt-1 block text-xs text-gray-500 dark:text-gray-400">第一次用這個市場時設定，之後所有策略共用，可在總覽調整。</span>
@@ -188,21 +189,11 @@ function CreateAccount({ defaultStrategyId, onCreate }: { defaultStrategyId: str
       <div className="col-span-full">
         <button
           type="button"
-          disabled={needsFund && !(capital > 0)}
+          disabled={fundNeeded && !(capital > 0)}
           onClick={() =>
             onCreate(
-              {
-                name: name.trim() || (strategy ? strategy.name : '自由練習'),
-                strategyId: strategyId || undefined,
-                market,
-                initialCash: 0,
-                cash: 0,
-                positions: [],
-                orders: [],
-                equityHistory: [],
-                signalLog: [],
-              },
-              needsFund ? capital : undefined,
+              paperAccountDraft(strategy, market, name),
+              fundNeeded ? capital : undefined,
             )
           }
           className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"

@@ -9,28 +9,36 @@ import { draftThesis } from './batchResearch'
 import type { OverallRating } from './rating'
 
 // Daily automatic research (handbook 06 §1.1): at 06:00 a GitHub Actions
-// job picks one stock from each of seven screens, runs the health check,
-// and backtests every library template on those rated 留意 or better
-// (scripts/daily-research.mts). The results are published with the site
-// and imported into the research cards and comparisons when the site opens.
+// job picks the top three stocks of each screen (taking turns by rank),
+// runs the health check, and backtests every library template on those
+// rated 留意 or better (scripts/daily-research.mts). What one run does not
+// finish, a later run the same day continues. The results are published
+// with the site; those rated 留意 or better become research cards when the
+// site opens, and every stock is listed in 今日研究 on the research page.
 
 export const DAILY_RESEARCH_PATH = 'data/daily-research.json'
 export const DAILY_SCREEN_IDS = ['value', 'growth', 'momentum', 'weekly-momentum', 'income', 'large', 'etf-momentum']
+// Stocks per screen each day, taken in turns: every screen's first, then
+// every screen's second, so a run cut short still covers each screen.
+export const PICKS_PER_SCREEN = 3
 // A stock researched automatically within this many days is skipped.
 export const REPICK_DAYS = 30
 export const KEEP_RUNS = 7
 export const KEEP_LOG_DAYS = 60
 // Automatic comparisons kept, apart from the ones you run yourself.
-export const MAX_AUTO_COMPARISONS = 20
+export const MAX_AUTO_COMPARISONS = 80
 
 // A saved comparison without its curve (too large to keep every day).
 export type DailyComparison = Omit<StrategyComparison, 'id' | 'createdAt'>
 
-export interface DailyItem {
+export interface DailyPick {
   screenId: string
   screenName: string
   code: string
   name: string
+}
+
+export interface DailyItem extends DailyPick {
   auto?: AutoResearch
   rating?: OverallRating
   comparison?: DailyComparison
@@ -44,8 +52,12 @@ export interface DailyRun {
   items: DailyItem[]
   // Screens with nothing left to pick.
   skipped: { screenName: string; reason: string }[]
-  // A later run the same day redid the failed backtests: when, and the
-  // codes that then got a comparison (the site imports only those).
+  // Picked but not reached before the time budget or the FinMind quota ran
+  // out: a later run the same day continues with these.
+  pending?: DailyPick[]
+  // A later run the same day continued the pending stocks or redid the
+  // failed backtests: when, and the codes it finished (the site imports
+  // only those).
   retriedAt?: string
   retried?: string[]
 }
@@ -70,11 +82,11 @@ export interface ExtraScreen {
 
 export const ACTIVE_CONSENSUS_SCREEN = { screenId: 'active-consensus', screenName: '主動 ETF 共識' }
 
-// One stock per screen: the top-ranked one not researched automatically in
-// the last 30 days and not picked by an earlier screen today.
-export function pickDaily(stocks: StockRow[], log: DailyResearchFile['log'], today: string, extra: ExtraScreen[] = [], presets: PresetScreen[] = PRESET_SCREENS) {
+// The top stocks of each screen not researched automatically in the last
+// 30 days, taken in turns by rank, never the same stock twice in a day.
+export function pickDaily(stocks: StockRow[], log: DailyResearchFile['log'], today: string, extra: ExtraScreen[] = [], presets: PresetScreen[] = PRESET_SCREENS, perScreen = PICKS_PER_SCREEN) {
   const recent = new Set(log.filter((l) => daysBetween(l.date, today) < REPICK_DAYS).map((l) => l.code))
-  const picks: { screenId: string; screenName: string; code: string; name: string }[] = []
+  const picks: DailyPick[] = []
   const skipped: DailyRun['skipped'] = []
   const screens: ExtraScreen[] = [
     ...DAILY_SCREEN_IDS.flatMap((id) => {
@@ -83,10 +95,17 @@ export function pickDaily(stocks: StockRow[], log: DailyResearchFile['log'], tod
     }),
     ...extra,
   ]
+  const taken = new Set<string>()
+  for (let rank = 0; rank < perScreen; rank++) {
+    for (const { screenId, screenName, candidates } of screens) {
+      const pick = candidates.find((s) => !recent.has(s.code) && !taken.has(s.code))
+      if (!pick) continue
+      taken.add(pick.code)
+      picks.push({ screenId, screenName, code: pick.code, name: pick.name })
+    }
+  }
   for (const { screenId, screenName, candidates } of screens) {
-    const pick = candidates.find((s) => !recent.has(s.code) && !picks.some((p) => p.code === s.code))
-    if (pick) picks.push({ screenId, screenName, code: pick.code, name: pick.name })
-    else skipped.push({ screenName, reason: candidates.length === 0 ? '今天沒有符合的標的' : `符合的 ${candidates.length} 檔都在 ${REPICK_DAYS} 天內研究過` })
+    if (!picks.some((p) => p.screenId === screenId)) skipped.push({ screenName, reason: candidates.length === 0 ? '今天沒有符合的標的' : `符合的 ${candidates.length} 檔都在 ${REPICK_DAYS} 天內研究過` })
   }
   return { picks, skipped }
 }
@@ -103,6 +122,19 @@ export function researchDue(today: string, marketDate: string, runs: DailyRun[])
   return { due: true, reason: '' }
 }
 
+// A run continued by a later run the same day: the newly finished stocks
+// added, the rest still pending, and the finished codes recorded for import.
+export function withContinued(run: DailyRun, done: DailyItem[], pending: DailyPick[], at: string): DailyRun {
+  const codes = new Set(done.map((i) => i.code))
+  return {
+    ...run,
+    items: [...run.items.filter((i) => !codes.has(i.code)), ...done],
+    pending: pending.length > 0 ? pending : undefined,
+    retriedAt: at,
+    retried: [...new Set([...(run.retried ?? []), ...done.filter((i) => i.auto).map((i) => i.code)])],
+  }
+}
+
 // The newest run replaces one of the same date; older runs and the log age out.
 export function mergeRuns(prev: DailyResearchFile | null, run: DailyRun, generatedAt: string): DailyResearchFile {
   const runs = [...(prev?.runs ?? []).filter((r) => r.date !== run.date), run].sort((a, b) => a.date.localeCompare(b.date)).slice(-KEEP_RUNS)
@@ -111,6 +143,16 @@ export function mergeRuns(prev: DailyResearchFile | null, run: DailyRun, generat
     ...run.items.map((i) => ({ code: i.code, date: run.date })),
   ]
   return { generatedAt, runs, log }
+}
+
+// A continued run put back in its place, its newly finished stocks logged.
+export function replaceRun(file: DailyResearchFile, run: DailyRun, generatedAt: string): DailyResearchFile {
+  const logged = new Set(file.log.filter((l) => l.date === run.date).map((l) => l.code))
+  return {
+    generatedAt,
+    runs: file.runs.map((r) => (r.date === run.date ? run : r)),
+    log: [...file.log, ...run.items.filter((i) => !logged.has(i.code)).map((i) => ({ code: i.code, date: run.date }))],
+  }
 }
 
 const autoKey = (c: Pick<StrategyComparison, 'auto' | 'symbol'>) => (c.auto ? c.symbol : null)
@@ -127,6 +169,8 @@ export function applyDailyRun(
   now: string,
   newId: () => string,
   cards: { library: LibraryTemplate[]; riskPercent: number },
+  // Codes to make a research card for even below 留意 (今日研究's 建立研究卡).
+  force: string[] = [],
 ): DailyData {
   let theses = data.stockTheses
   const added: StrategyComparison[] = []
@@ -143,6 +187,8 @@ export function applyDailyRun(
         theses = theses.map((t) => (t.id === existing.id ? { ...t, ...fresh, updatedAt: now } : t))
       }
     } else {
+      // Below 留意: listed in 今日研究 only, a card on request.
+      if (!qualifies(item.rating) && !force.includes(item.code)) continue
       thesisId = newId()
       theses = [...theses, { ...draftThesis(item.code, item.auto), autoOrigin: origin, id: thesisId, createdAt: now, updatedAt: now }]
     }
@@ -197,13 +243,13 @@ export function withRetried(run: DailyRun, results: { code: string; comparison?:
   }
 }
 
-// Runs already imported whose failed backtests were redone since, cut down
-// to the retried stocks, so only their comparisons are added.
+// Runs already imported that a later run continued or whose failed
+// backtests it redid, cut down to the stocks it finished.
 export function retriesToImport(file: DailyResearchFile, imported: string | undefined, retryImported: string | undefined): DailyRun[] {
   if (!imported) return []
   return file.runs
     .filter((r) => r.date <= imported && r.retriedAt && r.retriedAt > (retryImported ?? '') && (r.retried ?? []).length > 0)
-    .map((r) => ({ ...r, items: r.items.filter((i) => r.retried!.includes(i.code) && i.comparison) }))
+    .map((r) => ({ ...r, items: r.items.filter((i) => r.retried!.includes(i.code) && i.auto) }))
 }
 
 // The newest retry stamp among the runs, or the one already recorded.
@@ -216,7 +262,8 @@ export function runSummary(run: DailyRun): string {
   const researched = run.items.filter((i) => i.auto).length
   const tested = run.items.filter((i) => i.comparison).length
   const failed = run.items.filter((i) => i.error)
-  return `研究 ${researched} 檔，${tested} 檔留意以上已回測${failed.length > 0 ? `；${failed.length} 檔失敗（${failed.map((f) => `${f.code}：${f.error}`).join('、')}）` : ''}`
+  const pending = run.pending?.length ?? 0
+  return `研究 ${researched} 檔，${tested} 檔留意以上已回測${pending > 0 ? `，${pending} 檔待稍後的排程接著做` : ''}${failed.length > 0 ? `；${failed.length} 檔失敗（${failed.map((f) => `${f.code}：${f.error}`).join('、')}）` : ''}`
 }
 
 export async function fetchDailyResearch(base: string = import.meta.env.BASE_URL): Promise<DailyResearchFile | null> {

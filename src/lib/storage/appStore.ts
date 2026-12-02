@@ -3,6 +3,7 @@ import { persist, createJSONStorage, type StateStorage } from 'zustand/middlewar
 import { upsertSnapshot } from '../calculations/netWorth'
 import { purgeCaches, setItemMakingRoom } from './cacheCleanup'
 import { applyDailyRun, latestRetry, type DailyRun } from '../research/dailyResearch'
+import { marketOfSymbols, needsFund, paperAccountDraft } from '../paper/join'
 import { defaultLibrary } from '../backtest/library'
 import {
   AppDataSchema,
@@ -185,6 +186,12 @@ interface AppStore extends AppData {
   importDailyRetry: (run: DailyRun) => void
   setPaperRoutineRanAt: (at: string) => void
   addPaperAccount: (entry: Omit<PaperAccount, 'id' | 'createdAt'>) => string
+  // A strategy card into paper trading in its market's pool (開發中 → 虛擬交易):
+  // the account id, or null when the pool still needs its capital or the
+  // card is gone. A card already joined returns its account.
+  joinPaper: (strategyId: string) => string | null
+  // One stock of a daily run as a research card, even below 留意 (今日研究).
+  addDailyThesis: (run: DailyRun, code: string) => void
   // Paper-account changes are computed by pure functions and saved whole.
   replacePaperAccount: (account: PaperAccount) => void
   removePaperAccount: (id: string) => void
@@ -604,6 +611,27 @@ export const useAppStore = create<AppStore>()(
         }))
         return id
       },
+
+      joinPaper: (strategyId) => {
+        const state = get()
+        const card = state.tradingStrategies.find((s) => s.id === strategyId)
+        if (!card) return null
+        const existing = state.paperAccounts.find((a) => a.strategyId === strategyId)
+        if (existing) return existing.id
+        const market = marketOfSymbols(card.symbols)
+        if (needsFund(state.paperAccounts, market, state.paperFunds)) return null
+        const id = get().addPaperAccount(paperAccountDraft(card, market))
+        if (card.status === 'dev') get().updateTradingStrategy(card.id, { status: 'paper' })
+        return id
+      },
+
+      addDailyThesis: (run, code) =>
+        set((state) => {
+          const items = run.items.filter((i) => i.code === code)
+          const cards = { library: state.strategyLibrary ?? defaultLibrary(state.compareSet), riskPercent: state.investmentPolicy.riskPerTradePercent }
+          // The health check only: its comparison (if any) is already in.
+          return applyDailyRun(state, { ...run, items: items.map(({ comparison: _c, ...i }) => i) }, new Date().toISOString(), () => crypto.randomUUID(), cards, [code])
+        }),
 
       replacePaperAccount: (account) =>
         set((state) => ({ paperAccounts: state.paperAccounts.map((a) => (a.id === account.id ? account : a)) })),

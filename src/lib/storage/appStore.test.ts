@@ -112,6 +112,38 @@ describe('appStore storage', () => {
     expect(st.dailyResearchRetryImported).toBe('2026-12-01T05:00:00Z')
   })
 
+  it('makes a research card for a stock below 留意 only when asked', async () => {
+    store.set('pfm:appData', JSON.stringify({ state: blank(), version: SCHEMA_VERSION }))
+    const { useAppStore } = await import('./appStore')
+    await useAppStore.persist.rehydrate()
+    const auto = { kind: 'stock', name: '中華電', industry: '', fetchedAt: '2026-12-02T00:00:00Z' }
+    const run = { date: '2026-12-02', skipped: [], items: [{ screenId: 'income', screenName: '高股息', code: '2412', name: '中華電', auto, rating: 'weak' }] } as never
+    useAppStore.getState().importDailyResearch(run)
+    expect(useAppStore.getState().stockTheses).toHaveLength(0)
+    useAppStore.getState().addDailyThesis(run, '2412')
+    useAppStore.getState().addDailyThesis(run, '2412')
+    expect(useAppStore.getState().stockTheses.map((t) => [t.ticker, t.autoOrigin?.screen])).toEqual([['2412', '高股息']])
+  })
+
+  it('joins a card to paper trading once, only after the pool has capital', async () => {
+    store.set('pfm:appData', JSON.stringify({ state: blank(), version: SCHEMA_VERSION }))
+    const { useAppStore } = await import('./appStore')
+    await useAppStore.persist.rehydrate()
+    const s = useAppStore.getState()
+    const id = s.addTradingStrategy({ name: '2330 均線', template: 'ma_cross', params: {}, symbols: ['TW:2330'], edge: '', entryRules: '', exitRules: '', riskPerTradePercent: 1, status: 'dev', notes: '' } as never)
+    expect(s.joinPaper(id)).toBeNull()
+    expect(s.joinPaper('missing')).toBeNull()
+    s.setPaperCapital('TW', 1_000_000)
+    const account = useAppStore.getState().joinPaper(id)
+    expect(account).toBeTruthy()
+    expect(useAppStore.getState().joinPaper(id)).toBe(account)
+    const st = useAppStore.getState()
+    expect(st.paperAccounts).toHaveLength(1)
+    expect(st.paperAccounts[0]).toMatchObject({ name: '2330 均線', strategyId: id, market: 'TW', cash: 0 })
+    expect(st.tradingStrategies[0].status).toBe('paper')
+    expect(st.paperFunds.TW).toEqual({ capital: 1_000_000 })
+  })
+
   it("keeps the daily research's runs apart from the cap on yours, and drops them with their card", async () => {
     store.set('pfm:appData', JSON.stringify({ state: blank(), version: SCHEMA_VERSION }))
     const { useAppStore } = await import('./appStore')

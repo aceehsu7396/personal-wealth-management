@@ -95,12 +95,13 @@ jobs:
       - name: Fetch fund NAVs
         run: npx tsx scripts/fund-nav.mts
         continue-on-error: true
-      # One stock from each of seven screens: health check, then every
-      # library template backtested for those rated 留意 or better.
-      # GitHub often starts schedules hours late and may drop one, so every
-      # scheduled run tries; the first one on a Taiwan date does the day's
-      # research and the rest only redo its backtests that failed (證交所
-      # sending a web page instead of prices, say).
+      # The top three stocks of each screen, taken in turns by rank: health
+      # check, then every library template backtested for those rated 留意
+      # or better. A run stops after 30 minutes or when the FinMind quota
+      # runs out. GitHub often starts schedules hours late and may drop one,
+      # so every scheduled run tries; the first one on a Taiwan date does the
+      # day's research and the rest continue the stocks it did not reach and
+      # redo its backtests that failed (證交所 sending a web page, say).
       - name: Daily automatic research
         if: github.event_name == 'schedule' || inputs.research || inputs.auto || inputs.retry_date != ''
         run: npx tsx scripts/daily-research.mts

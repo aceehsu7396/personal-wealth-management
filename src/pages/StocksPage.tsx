@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { signalTradeLink } from '../lib/trades/tradeLink'
 import { fetchStockData } from '../lib/screener/stockData'
@@ -24,11 +24,12 @@ import { StatCard } from '../components/StatCard'
 import { IndustryAnalysisPanel } from '../components/research/IndustryAnalysisPanel'
 import type { ThesisStatus } from '../lib/storage/schema'
 import { inputClass } from '../components/forms/FormField'
-import { fetchDailyResearch, runSummary, type DailyRun } from '../lib/research/dailyResearch'
+import { fetchDailyResearch, type DailyRun } from '../lib/research/dailyResearch'
+import { DailyInbox } from '../components/research/DailyInbox'
 import { useActiveEtf } from '../lib/research/useActiveEtf'
 import { CHANGE_LABELS, stockActivity } from '../lib/research/activeEtf'
 import { actionGroupOf, defaultSegment, groupItems, matchesQuery, SEGMENT_LABELS, SEGMENTS, segmentOf, type ActionSegment } from '../lib/research/actionGroups'
-import { SegmentedFilter, ShowMore } from '../components/ui'
+import { PageHeader, primaryButton, SegmentedFilter, ShowMore } from '../components/ui'
 
 const cardClass =
   'mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800'
@@ -163,6 +164,8 @@ export function StocksPage() {
 
   const { file: activeEtf } = useActiveEtf()
   const imported = useAppStore((s) => s.dailyResearchImported)
+  // Stocks a later run finished come in as retries: read the file again.
+  const retryImported = useAppStore((s) => s.dailyResearchRetryImported)
   const [dailyRun, setDailyRun] = useState<DailyRun | null>(null)
   useEffect(() => {
     if (!imported) return
@@ -173,7 +176,7 @@ export function StocksPage() {
     return () => {
       cancelled = true
     }
-  }, [imported])
+  }, [imported, retryImported])
   const [query, setQuery] = useState('')
   const [openRows, setOpenRows] = useState<string[]>([])
   // null until picked: the list opens on the most urgent segment with names.
@@ -185,6 +188,25 @@ export function StocksPage() {
   const visibleGroups = groups.filter((g) => current === 'all' || segmentOf(g.key) === current)
   const countOf = (s: ActionSegment) => groups.filter((g) => segmentOf(g.key) === s).reduce((n, g) => n + g.items.length, 0)
   const toggleRow = (id: string) => setOpenRows((l) => (l.includes(id) ? l.filter((x) => x !== id) : [...l, id]))
+  // The form sits below the list: bring it into view when it opens.
+  const formRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (editing) formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }, [editing])
+  // 今日研究's 看研究卡: that card alone in the list, opened, scrolled to.
+  const [focusThesis, setFocusThesis] = useState<string | null>(null)
+  function openThesis(id: string) {
+    const t = theses.find((x) => x.id === id)
+    if (!t) return
+    setQuery(t.ticker)
+    setOpenRows((l) => (l.includes(id) ? l : [...l, id]))
+    setFocusThesis(id)
+  }
+  useEffect(() => {
+    if (!focusThesis) return
+    document.getElementById(`thesis-${focusThesis}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    setFocusThesis(null)
+  }, [focusThesis])
   const muted = 'text-xs text-gray-600 dark:text-gray-400'
 
   // One line per card; the rating, valuation, health check and actions
@@ -193,7 +215,7 @@ export function StocksPage() {
     const open = openRows.includes(t.id)
     const link = signals ? signalTradeLink(signals, t) : null
     return (
-      <li key={t.id} className="border-b border-gray-100 py-2 last:border-0 dark:border-gray-700">
+      <li key={t.id} id={`thesis-${t.id}`} className="scroll-mt-20 border-b border-gray-100 py-2 last:border-0 dark:border-gray-700">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
           <button type="button" onClick={() => toggleRow(t.id)} aria-expanded={open} className="min-w-0 text-left font-medium text-gray-900 hover:underline dark:text-gray-100">
             {open ? '▾' : '▸'} {t.ticker} {t.name}
@@ -341,29 +363,22 @@ export function StocksPage() {
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-10">
-      <h1 className="text-2xl font-semibold text-gray-900 dark:text-gray-100">研究卡</h1>
-      <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
-        輸入台股或 ETF 代號，研究卡會自動體檢（免費公開資料、不用 AI）並給出觀察評等；你只要選結論。結論為「值得投資」且通過檢核，才進入交易部位建倉。
-      </p>
+      <PageHeader
+        title="研究卡"
+        summary="輸入台股或 ETF 代號，研究卡會自動體檢（免費公開資料、不用 AI）並給出觀察評等；你只要選結論。結論為「值得投資」且通過檢核，才進入交易部位建倉。"
+        action={
+          <button type="button" onClick={() => setEditing('new')} className={primaryButton}>
+            + 新增研究卡
+          </button>
+        }
+      />
 
       <JourneyNotice
         missing={journey.missingForSatellite}
         intro="研究卡隨時可以建立來觀察；實單買進前，建議先完成這些步驟："
       />
 
-      {dailyRun && (
-        <p className="mt-4 text-sm text-gray-700 dark:text-gray-300">
-          每日自動研究（{dailyRun.date.slice(5).replace('-', '/')}）：{runSummary(dailyRun)}。
-          {dailyRun.items.some((i) => i.comparison) && (
-            <>
-              {' '}
-              <Link to="/sim/compare" className="font-medium text-indigo-700 hover:underline dark:text-indigo-400">
-                看回測紀錄 →
-              </Link>
-            </>
-          )}
-        </p>
-      )}
+      {dailyRun && <DailyInbox run={dailyRun} onOpenThesis={openThesis} />}
 
       <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="研究中標的" value={`${active.length}`} hint="觀察 + 持有" />
@@ -402,8 +417,8 @@ export function StocksPage() {
         </div>
       )}
 
-      {editing ? (
-        <div className={cardClass}>
+      {editing && (
+        <div ref={formRef} className={`${cardClass} scroll-mt-20`}>
           <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
             {editingThesis ? `編輯研究卡：${editingThesis.ticker}` : '新增研究卡'}
           </h2>
@@ -418,14 +433,6 @@ export function StocksPage() {
             />
           </div>
         </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setEditing('new')}
-          className="mt-8 rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-        >
-          + 新增研究卡
-        </button>
       )}
 
       <div className={cardClass}>
