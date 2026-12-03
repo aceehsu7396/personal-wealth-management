@@ -398,6 +398,36 @@ export function paperScanItems(accounts: PaperAccount[], strategies: TradingStra
   return out
 }
 
+// Suggestions from the latest 更新收盤價並產生建議 still waiting for the
+// user (an order to place, a stop to raise, a broken stop to sell), for
+// the bar at the top of every page. Paper cards only; a snapshot older
+// than STALE_DAYS no longer counts.
+export const TODO_KINDS: AssistantKind[] = ['enter', 'exit', 'stop_hit', 'raise_stop']
+
+export interface PaperTodo {
+  accountId: string
+  accountName: string
+  symbol: string
+  kind: AssistantKind
+  // The close the suggestion was made on.
+  date: string
+}
+
+export function paperTodos(accounts: PaperAccount[], strategies: TradingStrategy[], today: string): PaperTodo[] {
+  const out: PaperTodo[] = []
+  for (const a of accounts) {
+    const card = strategies.find((s) => s.id === a.strategyId)
+    const snap = a.assistant
+    if (!card || card.status !== 'paper' || !snap || daysBetween(snap.date, today) > STALE_DAYS) continue
+    for (const i of snap.items) {
+      if (i.outcome === 'pending' && TODO_KINDS.includes(i.kind)) out.push({ accountId: a.id, accountName: a.name, symbol: i.symbol, kind: i.kind, date: snap.date })
+    }
+  }
+  // Orders first (exits, then entries), then stops.
+  const order = (k: AssistantKind) => ['exit', 'stop_hit', 'enter', 'raise_stop'].indexOf(k)
+  return out.sort((x, y) => order(x.kind) - order(y.kind))
+}
+
 export interface ItemExplanation {
   // What to do, in one sentence (the conclusion).
   action: string

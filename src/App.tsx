@@ -11,6 +11,7 @@ import { PortfolioSnapshotRecorder } from './components/PortfolioSnapshotRecorde
 import { DailyResearchImporter } from './components/research/DailyResearchImporter'
 import { DataHealthNotice } from './components/DataHealthNotice'
 import { AutoPaperRoutine } from './components/paper/AutoPaperRoutine'
+import { PaperTodoNotice } from './components/paper/PaperTodoNotice'
 import { HOME_PATH, LEGACY_REDIRECTS } from './components/layout/navigation'
 import { DashboardPage } from './pages/DashboardPage'
 import { GoalsPage } from './pages/GoalsPage'
@@ -55,6 +56,7 @@ function App() {
             <DemoBanner />
             <StorageWarning />
             <DataHealthNotice />
+            <PaperTodoNotice />
             <PortfolioSnapshotRecorder />
             <DailyResearchImporter />
             <AutoPaperRoutine />

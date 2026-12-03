@@ -426,6 +426,19 @@ export function PaperPage() {
     el.classList.add('ring-2', 'ring-indigo-400')
     setTimeout(() => el.classList.remove('ring-2', 'ring-indigo-400'), 2000)
   }, [focusAdvice, showAccount, selectedId])
+  // A link from the 今日待處理 bar (?account=…&symbol=…), also when this
+  // page is already open: show that account and bring the row into view.
+  const linkAccount = search.get('account')
+  const linkSymbol = search.get('symbol')
+  useEffect(() => {
+    if (!linkAccount || !accounts.some((a) => a.id === linkAccount)) return
+    setSelectedId(linkAccount)
+    setOverview(false)
+    setCreating(false)
+    if (linkSymbol) setFocusAdvice(adviceAnchor(linkAccount, linkSymbol))
+    // Only when the link changes, not when the accounts do.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkAccount, linkSymbol])
   const symbolAdviceFor = (a: PaperAccount, f: PaperFunds) => (symbol: string) => (
     <SymbolAdvice account={a} symbol={symbol} accounts={accounts} funds={f} canSignal={canSignal} onGo={() => setFocusAdvice(adviceAnchor(a.id, symbol))} />
   )

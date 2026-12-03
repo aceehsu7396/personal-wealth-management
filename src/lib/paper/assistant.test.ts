@@ -3,7 +3,7 @@ import type { Bar } from '../market/priceHistory'
 import type { PaperAccount, TradingStrategy } from '../storage/schema'
 import { createDefaultInvestmentPolicy } from '../storage/schema'
 import { symbolStatus } from '../backtest/engine'
-import { adviceAnchor, adviceSummary, symbolAdvice, assistantItems, blocked, executionOf, explainItem, orderChecks, paperScanItems, paperShares, priceLevels, resolveItem, sleeveOf, stopWidth, weeklyReview, withSnapshot } from './assistant'
+import { adviceAnchor, adviceSummary, symbolAdvice, assistantItems, blocked, executionOf, explainItem, orderChecks, paperScanItems, paperShares, paperTodos, priceLevels, resolveItem, sleeveOf, stopWidth, weeklyReview, withSnapshot } from './assistant'
 
 function weekdays(n: number, from = '2024-01-01'): string[] {
   const out: string[] = []
@@ -162,6 +162,19 @@ describe('paperScanItems', () => {
     expect(out.every((i) => i.text.startsWith('虛擬・'))).toBe(true)
     expect(paperScanItems([{ ...a, name: '通道・虛擬' }], [card], '2026-11-16')[0].text).toMatch(/^通道・虛擬：/)
     expect(paperScanItems([a], [{ ...card, status: 'live' }], '2026-11-16')).toEqual([])
+  })
+})
+
+describe('paperTodos', () => {
+  it('lists pending orders and stops of fresh snapshots, exits first', () => {
+    const card = strategy('donchian', {})
+    const item = (symbol: string, kind: 'enter' | 'exit' | 'near_stop' | 'raise_stop', outcome: 'pending' | 'followed' = 'pending') => ({ symbol, kind, date: '2026-11-13', close: 50, reading: '', basis: [], outcome })
+    const items = [item('TW:1', 'enter'), item('TW:2', 'exit'), item('TW:3', 'near_stop'), item('TW:4', 'raise_stop'), item('TW:5', 'enter', 'followed')]
+    const a = { ...account(), strategyId: 's', assistant: { date: '2026-11-13', generatedAt: '2026-11-13T07:00:00Z', items } }
+    expect(paperTodos([a], [card], '2026-11-16').map((t) => `${t.kind} ${t.symbol}`)).toEqual(['exit TW:2', 'enter TW:1', 'raise_stop TW:4'])
+    // Too old, or not a paper card: nothing.
+    expect(paperTodos([a], [card], '2026-11-30')).toEqual([])
+    expect(paperTodos([a], [{ ...card, status: 'live' }], '2026-11-16')).toEqual([])
   })
 })
 
