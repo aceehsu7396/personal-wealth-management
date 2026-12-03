@@ -26,6 +26,13 @@ function writeJson(path: string, data: unknown) {
   writeFileSync(path, JSON.stringify(data))
 }
 
+// A free FinMind account's API token doubles the hourly quota. From the
+// FINMIND_TOKEN environment variable or .env.local (not in git).
+const TOKEN =
+  process.env.FINMIND_TOKEN ||
+  (existsSync('.env.local') ? (readFileSync('.env.local', 'utf8').match(/^FINMIND_TOKEN=(.+)$/m)?.[1].trim() ?? '') : '')
+const headers: Record<string, string> = TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {}
+
 let finmindCalls = 0
 async function finmind<T>(dataset: string, id: string, start?: string): Promise<T[]> {
   const path = `${CACHE_DIR}/finmind/${dataset}/${id || 'all'}.json`
@@ -35,7 +42,7 @@ async function finmind<T>(dataset: string, id: string, start?: string): Promise<
   for (;;) {
     let res: Response
     try {
-      res = await fetch(`https://api.finmindtrade.com/api/v4/data?${params}`)
+      res = await fetch(`https://api.finmindtrade.com/api/v4/data?${params}`, { headers })
     } catch (e) {
       log(`FinMind 連線失敗（${(e as Error).message}），1 分鐘後重試`)
       await sleep(60_000)
@@ -94,6 +101,7 @@ const calendarRows = await finmind<{ date: string }>('TaiwanStockPrice', '0050',
 const calendar = calendarRows.map((r) => r.date).sort()
 await finmind('TaiwanStockDividend', '0050', FINMIND_STARTS.TaiwanStockDividend)
 const rebalances = rebalanceDates(calendar, BACKTEST_START, BACKTEST_END)
+log(`FinMind ${TOKEN ? '使用帳號 token' : '匿名'}`)
 log(`${rebalances.length} 個換股日：${rebalances[0]}～${rebalances.at(-1)}`)
 
 // 2. The point-in-time lists.
