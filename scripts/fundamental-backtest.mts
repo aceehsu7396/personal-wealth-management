@@ -209,7 +209,9 @@ const cacheFetcher: Fetcher = async (url) => {
   const dataset = p.get('dataset')!
   const id = p.get('data_id') ?? ''
   const start = p.get('start_date') ?? ''
-  let rows = dataset === 'TaiwanStockInfo' ? info.filter((r) => r.stock_id === id) : (finmindFile(dataset, id) as { date: string }[] | null)
+  // The company list is not a time series: its date is when it was fetched.
+  if (dataset === 'TaiwanStockInfo') return { ok: true, status: 200, json: async () => ({ status: 200, data: info.filter((r) => r.stock_id === id) }) }
+  let rows = finmindFile(dataset, id) as { date: string }[] | null
   if (!rows) return { ok: false, status: 404, json: async () => ({}) }
   if (start) rows = (rows as { date?: string }[]).filter((r) => !r.date || r.date >= start) as never
   // The card opened on the morning of siteDay: nothing from that day on.
