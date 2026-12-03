@@ -27,3 +27,6 @@ public/data/
 # Cloudflare Worker local files
 worker/.dev.vars
 worker/.wrangler/
+
+# Fundamental backtest data cache (handbook 附錄 F)
+.cache/
