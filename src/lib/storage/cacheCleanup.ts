@@ -7,6 +7,9 @@
 export const TIMED_CACHE_PREFIXES = ['pfm:finmind:', 'pfm:indices:']
 // Backtest price series: kept until space is needed.
 export const PRICE_CACHE_PREFIX = 'pfm:prices:'
+// The paper routine's foreign net buying per symbol: kept like the price
+// series, so a FinMind outage can fall back to the last rows.
+export const CHIP_CACHE_PREFIX = 'pfm:chips:'
 export const CACHE_MAX_AGE_MS = 24 * 3600 * 1000
 
 export const STORAGE_FULL_EVENT = 'pfm:storage-full'
@@ -33,7 +36,7 @@ export function purgeCaches(mode: 'expired' | 'all', now = Date.now()): number {
   try {
     const keys =
       mode === 'all'
-        ? cacheKeys([...TIMED_CACHE_PREFIXES, PRICE_CACHE_PREFIX])
+        ? cacheKeys([...TIMED_CACHE_PREFIXES, PRICE_CACHE_PREFIX, CHIP_CACHE_PREFIX])
         : cacheKeys(TIMED_CACHE_PREFIXES).filter((k) => {
             const at = writtenAt(localStorage.getItem(k))
             return at === null || now - at >= CACHE_MAX_AGE_MS

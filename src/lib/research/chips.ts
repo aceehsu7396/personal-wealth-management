@@ -1,4 +1,5 @@
 import { CACHE_PREFIX, fetchDataset, readCache, requestDataset, writeCache, type Fetcher } from './finmind'
+import { CHIP_CACHE_PREFIX } from '../storage/cacheCleanup'
 
 // Chip (籌碼) data from FinMind: foreign and investment-trust net buying,
 // margin balances and foreign ownership (handbook chapter 10 §1.2). Tested
@@ -49,6 +50,45 @@ export async function loadChipFlows(code: string, start: string, fetcher?: Fetch
   const flows = condenseFlows(await requestDataset<InstitutionalRow>('TaiwanStockInstitutionalInvestorsBuySell', code, start, fetcher))
   writeCache(key, flows)
   return flows
+}
+
+// The paper routine's chip rows (handbook 10 §7): kept per symbol without
+// expiry. Rows already reaching the close due are used without fetching;
+// otherwise only the days since the last row are fetched. When FinMind
+// fails (quota used up, say) the last rows are used and `stale` says up to
+// when; with nothing kept the error stands.
+export async function loadChipFlowsUpTo(code: string, start: string, upTo: string, fetcher?: Fetcher): Promise<{ flows: FlowRow[]; stale: string | null }> {
+  const key = `${CHIP_CACHE_PREFIX}${code}`
+  let kept: { start: string; data: FlowRow[] } | null = null
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw) kept = JSON.parse(raw) as { start: string; data: FlowRow[] }
+  } catch {
+    kept = null
+  }
+  // Nothing kept yet: the day-long cache loadChipFlows wrote, if still there.
+  if (!kept) {
+    const older = readCache<FlowRow>(`${CACHE_PREFIX}flows:${code}:${start}`)
+    if (older?.length) kept = { start, data: older }
+  }
+  const usable = kept && kept.start <= start && kept.data.length > 0 ? kept : null
+  const last = usable?.data.at(-1)?.[0] ?? null
+  if (usable && last! >= upTo) return { flows: usable.data, stale: null }
+  try {
+    const fresh = condenseFlows(await requestDataset<InstitutionalRow>('TaiwanStockInstitutionalInvestorsBuySell', code, last ?? start, fetcher))
+    const byDate = new Map((usable?.data ?? []).map((r) => [r[0], r]))
+    for (const r of fresh) byDate.set(r[0], r)
+    const flows = [...byDate.values()].sort((a, b) => a[0].localeCompare(b[0]))
+    try {
+      localStorage.setItem(key, JSON.stringify({ at: Date.now(), start: usable?.start ?? start, data: flows }))
+    } catch {
+      // Storage full: the rows still work this time.
+    }
+    return { flows, stale: null }
+  } catch (error) {
+    if (usable) return { flows: usable.data, stale: last }
+    throw error
+  }
 }
 
 export interface ChipSnapshot {

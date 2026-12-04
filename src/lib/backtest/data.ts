@@ -7,7 +7,7 @@ import {
 } from '../market/priceHistory'
 import { parseSymbol } from './templates'
 import type { ChipSeries } from './engine'
-import { loadChipFlows } from '../research/chips'
+import { loadChipFlows, loadChipFlowsUpTo } from '../research/chips'
 
 // Indicators need history before the test starts (200-day averages,
 // 12-month momentum): fetch 15 months earlier than the start date.
@@ -66,13 +66,28 @@ export class ChipDataError extends Error {
 }
 
 // Daily foreign net buying per Taiwan symbol (FinMind, from the warm-up start).
-export async function loadChipData(symbols: string[], start: string, onProgress?: (p: FetchProgress) => void): Promise<Record<string, ChipSeries>> {
+// With `upTo` (the paper routine): rows kept up to that close are not
+// fetched again, and a failed fetch falls back to the rows kept, reported
+// through `onStale` with the last date they reach.
+export async function loadChipData(
+  symbols: string[],
+  start: string,
+  onProgress?: (p: FetchProgress) => void,
+  upTo?: string,
+  onStale?: (symbol: string, lastDate: string) => void,
+): Promise<Record<string, ChipSeries>> {
   const foreign = symbols.filter((s) => parseSymbol(s).market !== 'TW')
   if (foreign.length > 0) throw new ChipDataError(foreign)
   const out: Record<string, ChipSeries> = {}
   for (const [i, symbol] of symbols.entries()) {
     onProgress?.({ symbol, done: i, total: symbols.length })
-    const flows = await loadChipFlows(parseSymbol(symbol).code, warmupStart(start))
+    const code = parseSymbol(symbol).code
+    let flows
+    if (upTo) {
+      const got = await loadChipFlowsUpTo(code, warmupStart(start), upTo)
+      if (got.stale) onStale?.(symbol, got.stale)
+      flows = got.flows
+    } else flows = await loadChipFlows(code, warmupStart(start))
     out[symbol] = Object.fromEntries(flows.map(([date, f]) => [date, f]))
   }
   return out

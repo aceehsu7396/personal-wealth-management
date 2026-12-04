@@ -134,15 +134,26 @@ export async function adviseAccount({ account, strategy, policy, regime, today, 
   const symbols = [...new Set([...strategy.symbols, ...account.positions.map((p) => p.symbol)])]
   const data = await deps.loadPriceData(symbols, isoDaysAgo(today, 1), today, (p) => onStep(`下載 ${formatSymbol(p.symbol)} ${p.done}/${p.total}`), due)
   const held = Object.fromEntries(account.positions.map((p) => [p.symbol, { shares: p.shares, openedAt: p.openedAt }]))
+  // Chip rows FinMind could not bring up to date: the suggestion says so.
+  const staleChips: Record<string, string> = {}
   const chips = STRATEGY_TEMPLATES[strategy.template].chipData
-    ? await deps.loadChipData(symbols, isoDaysAgo(today, 1), (p) => onStep(`下載 ${formatSymbol(p.symbol)} 法人買賣超 ${p.done + 1}/${p.total}`))
+    ? await deps.loadChipData(
+        symbols,
+        isoDaysAgo(today, 1),
+        (p) => onStep(`下載 ${formatSymbol(p.symbol)} 法人買賣超 ${p.done + 1}/${p.total}`),
+        due,
+        (s, last) => (staleChips[s] = last),
+      )
     : undefined
   const statuses = symbolStatus(strategy.template, strategy.params, data, held, chips, {
     cadence: strategy.cadence,
     decisionDay: strategy.decisionDay ?? weeklyDecisionDay,
     today,
   })
-  return withSnapshot(account, assistantItems({ strategy, account, statuses, data, policy, regime, accounts, funds }), new Date().toISOString())
+  const items = assistantItems({ strategy, account, statuses, data, policy, regime, accounts, funds }).map((i) =>
+    staleChips[i.symbol] ? { ...i, basis: [...i.basis, `法人買賣超只到 ${staleChips[i.symbol]}：FinMind 暫時取不到新資料（額度用完或連線失敗），先用已存的資料判斷；稍後再按一次會補上`] } : i,
+  )
+  return withSnapshot(account, items, new Date().toISOString())
 }
 
 // Accounts the daily routine gives suggestions: linked to a card in paper

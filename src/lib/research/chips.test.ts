@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
-import { chipSnapshot, condenseFlows, type FlowRow } from './chips'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { chipSnapshot, condenseFlows, loadChipFlowsUpTo, type FlowRow } from './chips'
+import { resetFinMindBackoff, type Fetcher } from './finmind'
 import { chipSignals } from './signals'
 import { runBacktest, marketCosts, type BacktestInput } from '../backtest/engine'
 import type { Bar } from '../market/priceHistory'
@@ -100,3 +101,50 @@ describe('chip_flow template', () => {
     expect(runBacktest(input({ chips: undefined })).trades).toHaveLength(0)
   })
 })
+
+describe('loadChipFlowsUpTo', () => {
+  beforeEach(() => {
+    resetFinMindBackoff()
+    const store = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return store.size
+      },
+      key: (i: number) => [...store.keys()][i] ?? null,
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+    })
+  })
+  const rows = (dates: string[]) => dates.map((date) => ({ date, name: 'Foreign_Investor', buy: 2000, sell: 1000 }))
+  const serve = (data: unknown[], urls: string[]): Fetcher => async (url) => {
+    urls.push(url)
+    return { ok: true, status: 200, json: async () => ({ status: 200, data }) }
+  }
+
+  it('fetches only the days since the rows kept, and nothing once they reach the close', async () => {
+    const urls: string[] = []
+    const first = await loadChipFlowsUpTo('2330', '2026-01-01', '2026-12-03', serve(rows(['2026-12-02', '2026-12-03']), urls))
+    expect(first.flows.map((r) => r[0])).toEqual(['2026-12-02', '2026-12-03'])
+    // Already up to 12-03: no request.
+    await loadChipFlowsUpTo('2330', '2026-01-01', '2026-12-03', serve([], urls))
+    expect(urls).toHaveLength(1)
+    // 12-04 due: only from the last row on.
+    const next = await loadChipFlowsUpTo('2330', '2026-01-01', '2026-12-04', serve(rows(['2026-12-03', '2026-12-04']), urls))
+    expect(urls[1]).toContain('start_date=2026-12-03')
+    expect(next.flows.map((r) => r[0])).toEqual(['2026-12-02', '2026-12-03', '2026-12-04'])
+    expect(next.stale).toBeNull()
+  })
+
+  it('falls back to the rows kept when FinMind fails, and fails with none', async () => {
+    const urls: string[] = []
+    await loadChipFlowsUpTo('2330', '2026-01-01', '2026-12-03', serve(rows(['2026-12-03']), urls))
+    const quota: Fetcher = async () => ({ ok: false, status: 402, json: async () => ({}) })
+    const got = await loadChipFlowsUpTo('2330', '2026-01-01', '2026-12-04', quota)
+    expect(got.stale).toBe('2026-12-03')
+    expect(got.flows.map((r) => r[0])).toEqual(['2026-12-03'])
+    resetFinMindBackoff()
+    await expect(loadChipFlowsUpTo('2454', '2026-01-01', '2026-12-04', quota)).rejects.toThrow('額度')
+  })
+})
+
