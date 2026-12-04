@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { setClosedDays } from '../market/tradingCalendar'
-import { awaitingClose, claimRoutine, closeDue, releaseRoutine, routineDue, taipeiDate } from './autoRoutine'
+import { awaitingClose, claimRoutine, routineSettled, closeDue, releaseRoutine, routineDue, taipeiDate } from './autoRoutine'
 
 // Taiwan time is UTC+8: 14:30 there is 06:30Z.
 const at = (iso: string) => new Date(iso)
@@ -64,6 +64,17 @@ describe('routineDue', () => {
     expect(awaitingClose(at('2026-11-23T12:00:00Z'), '2026-11-23T09:30:00Z', '2026-11-20')).toBe(false)
     // No Taiwan close fetched (US accounts only): the run stands.
     expect(routineDue(at('2026-11-23T08:00:00Z'), ran, undefined)).toBe(false)
+  })
+
+  it('is settled once the run for the close is done, or with no paper accounts', () => {
+    const after = at('2026-11-23T07:00:00Z')
+    expect(routineSettled(after, false, undefined)).toBe(true)
+    expect(routineSettled(after, true, '2026-11-20T08:00:00Z', '2026-11-20')).toBe(false)
+    expect(routineSettled(after, true, '2026-11-23T06:45:00Z', '2026-11-23')).toBe(true)
+    // Still waiting for the day's close.
+    expect(routineSettled(after, true, '2026-11-23T06:45:00Z', '2026-11-20')).toBe(false)
+    // Before the close, yesterday's run counts.
+    expect(routineSettled(at('2026-11-23T02:00:00Z'), true, '2026-11-20T08:00:00Z', '2026-11-20')).toBe(true)
   })
 
   it('reads timestamps in Taiwan time', () => {

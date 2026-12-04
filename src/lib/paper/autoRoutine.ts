@@ -70,3 +70,9 @@ export function claimRoutine(): boolean {
 export function releaseRoutine(): void {
   running = false
 }
+
+// The day's paper routine is done (or there is nothing to do): background
+// work that uses the FinMind quota (research card refreshes) may start.
+// Until then the quota is kept for the routine's closes and chip data.
+export const routineSettled = (now: Date, hasAccounts: boolean, ranAt: string | undefined, closeDate?: string) =>
+  !hasAccounts || (!routineDue(now, ranAt, closeDate) && !awaitingClose(now, ranAt, closeDate))

@@ -30,6 +30,9 @@ import { useActiveEtf } from '../lib/research/useActiveEtf'
 import { CHANGE_LABELS, stockActivity } from '../lib/research/activeEtf'
 import { actionGroupOf, defaultSegment, groupItems, matchesQuery, SEGMENT_LABELS, SEGMENTS, segmentOf, type ActionSegment } from '../lib/research/actionGroups'
 import { PageHeader, primaryButton, SegmentedFilter, ShowMore } from '../components/ui'
+import { routineSettled } from '../lib/paper/autoRoutine'
+import { useMarketCalendar } from '../lib/market/useMarketCalendar'
+import { noteRefresh, refreshesLeft } from '../lib/research/refreshBudget'
 
 const cardClass =
   'mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800'
@@ -124,23 +127,33 @@ export function StocksPage() {
   }
 
   // Health checks older than a week refresh in the background, and the
-  // other cards get today's prices for the entry/exit signals (a few per
-  // visit, to stay within the free data quota).
+  // other cards get today's prices for the entry/exit signals. To leave the
+  // free FinMind quota to the paper accounts and to what you click, it
+  // waits until the day's paper routine is done, and does at most a few
+  // cards an hour (refreshBudget.ts); the rest wait for a later visit.
+  const hasPaper = useAppStore((s) => s.paperAccounts.length > 0)
+  const ranAt = useAppStore((s) => s.paperRoutineRanAt)
+  const closeDate = useAppStore((s) => s.paperRoutineCloseDate)
+  const calendarReady = useMarketCalendar()
+  const settled = calendarReady && routineSettled(new Date(), hasPaper, ranAt, closeDate)
   useEffect(() => {
+    if (!settled) return
     const today = todayIsoDate()
     const live = useAppStore.getState().stockTheses.filter((t) => t.market === 'TW' && t.status !== 'exited')
-    const stale = live.filter((t) => isStale(t.auto, today)).slice(0, 5)
-    const pricesOnly = live.filter((t) => !stale.includes(t) && technicalStale(t.auto, today)).slice(0, 10)
+    const stale = live.filter((t) => isStale(t.auto, today)).slice(0, refreshesLeft('full'))
+    const pricesOnly = live.filter((t) => !stale.includes(t) && technicalStale(t.auto, today)).slice(0, refreshesLeft('prices'))
     if (stale.length + pricesOnly.length === 0) return
     let cancelled = false
     void (async () => {
       try {
         for (const t of stale) {
           if (cancelled) return
+          noteRefresh('full')
           updateStockThesis(t.id, await refreshedFields(t, today))
         }
         for (const t of pricesOnly) {
           if (cancelled || !t.auto) return
+          noteRefresh('prices')
           const { technical, technicalAt, chips, price, priceDate } = await refreshTechnical(t.ticker, today)
           if (cancelled) return
           const current = useAppStore.getState().stockTheses.find((x) => x.id === t.id)
@@ -157,7 +170,7 @@ export function StocksPage() {
     return () => {
       cancelled = true
     }
-  }, [updateStockThesis])
+  }, [updateStockThesis, settled])
 
   const queued = queue.map((code) => theses.find((t) => t.ticker === code)).filter((t) => t !== undefined)
   const undecided = queued.filter((t) => !t.verdict)

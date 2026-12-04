@@ -54,7 +54,7 @@ export function DataHealthCard() {
       label: '研究卡體檢',
       latest: `${theses.length} 張`,
       status: oldCards > 0 ? 'warn' : 'ok',
-      note: oldCards > 0 ? `${oldCards} 張超過 ${STALE_CARD_DAYS} 天沒體檢：打開研究卡頁會在背景依序更新` : '都在 7 天內體檢過',
+      note: oldCards > 0 ? `${oldCards} 張超過 ${STALE_CARD_DAYS} 天沒體檢：打開研究卡頁時在背景更新，每小時最多 3 張；有虛擬帳戶時，等當天收盤更新完成才開始` : '都在 7 天內體檢過',
     },
   ]
 
