@@ -42,12 +42,50 @@ describe('runPaperRoutine', () => {
       { accounts: Object.values(store), strategies, policy: createDefaultInvestmentPolicy(), regime: null, today: last.date, onStep: () => {}, latest: (id) => store[id], save: (a) => (store[a.id] = a) },
       deps,
     )
-    expect(res).toEqual({ done: ['a', 'b'], failed: [], missing: [], fetched: 2, caughtUp: [], latestClose: last.date })
+    expect(res).toEqual({ done: ['a', 'b'], failed: [], missing: [], fetched: 2, current: [], caughtUp: [], latestClose: last.date })
     expect(store.a.positions[0].lastPrice).toBe(1010)
     expect(store.b.positions[0].lastPrice).toBe(1010)
     expect(store.b.quotes?.['TW:1111'].price).toBe(1010)
     expect(store.a.assistant?.items.find((i) => i.symbol === 'TW:1111')?.kind).toBe('enter')
     expect(store.b.assistant).toBeUndefined()
+  })
+
+  it('run again after the close, fetches only what is behind', async () => {
+    const strategies = [card('p', 'paper')]
+    const store: Record<string, PaperAccount> = { a: account('a', 'p') }
+    const asked: string[][] = []
+    const upTos: (string | undefined)[] = []
+    const deps: RoutineDeps = {
+      fetchQuotes: async (symbols) => {
+        asked.push(symbols)
+        return Object.fromEntries(symbols.map((s) => [s, { price: 1010, date: last.date }]))
+      },
+      loadPriceData: async (symbols, _s, _e, _p, upTo) => {
+        upTos.push(upTo)
+        return Object.fromEntries(symbols.map((s) => [s, bars]))
+      },
+      loadChipData: async () => ({}),
+    }
+    const run = () =>
+      runPaperRoutine(
+        { accounts: Object.values(store), strategies, policy: createDefaultInvestmentPolicy(), regime: null, today: last.date, due: last.date, onStep: () => {}, latest: (id) => store[id], save: (a) => (store[a.id] = a) },
+        deps,
+      )
+    await run()
+    expect(asked[0].sort()).toEqual(['TW:1111', 'TW:2222'])
+    // A symbol added to the card after the close.
+    strategies[0] = { ...strategies[0], symbols: ['TW:1111', 'TW:3333'] }
+    const res = await run()
+    expect(asked[1]).toEqual(['TW:3333'])
+    expect(res.current.sort()).toEqual(['TW:1111', 'TW:2222'])
+    expect(res.fetched).toBe(1)
+    expect(res.latestClose).toBe(last.date)
+    // The suggestions reuse bars already cached up to the close due.
+    expect(upTos).toEqual([last.date, last.date])
+    // Nothing behind: nothing fetched, and the run still counts.
+    const again = await run()
+    expect(asked[2]).toEqual([])
+    expect(routineCounts(again)).toBe(true)
   })
 
   it('keeps going when one account fails', async () => {

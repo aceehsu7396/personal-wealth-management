@@ -35,14 +35,18 @@ export async function loadPriceData(
   start: string,
   end: string,
   onProgress?: (p: FetchProgress) => void,
+  // A Taiwan series already cached up to this close is used as is: the
+  // paper routine run again after the close fetches nothing for it.
+  upTo?: string,
 ): Promise<Record<string, Bar[]>> {
   const out: Record<string, Bar[]> = {}
   const missing: string[] = []
   for (const symbol of symbols) {
     const cached = loadSeries(symbol)
     const { market, code } = parseSymbol(symbol)
-    if (cached?.source === 'csv') {
-      out[symbol] = seriesForBacktest(cached).bars
+    const current = !!upTo && market === 'TW' && (cached?.bars.at(-1)?.date ?? '') >= upTo
+    if (cached?.source === 'csv' || current) {
+      out[symbol] = seriesForBacktest(cached!).bars
     } else if (market === 'TW') {
       const series = await fetchTwseSeries(code, warmupStart(start), end, onProgress)
       out[symbol] = seriesForBacktest(series).bars

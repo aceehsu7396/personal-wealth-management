@@ -4,7 +4,7 @@ import { useJourney } from '../useJourney'
 import { useRegime } from '../market/useRegime'
 import { todayIsoDate } from '../market/twse'
 import { routineCounts, runPaperRoutine, type RoutineProgress, type RoutineResult } from './routine'
-import { claimRoutine, releaseRoutine } from './autoRoutine'
+import { claimRoutine, closeDue, releaseRoutine } from './autoRoutine'
 
 // The paper accounts' daily work (closes, then suggestions) with its
 // progress; shared by 執行今日例行 and the automatic run after the close.
@@ -34,6 +34,7 @@ export function useRoutineRunner() {
         policy,
         regime,
         today: todayIsoDate(),
+        due: closeDue(new Date()),
         onStep: setStep,
         weeklyDecisionDay,
         latest: (id) => useAppStore.getState().paperAccounts.find((a) => a.id === id)!,

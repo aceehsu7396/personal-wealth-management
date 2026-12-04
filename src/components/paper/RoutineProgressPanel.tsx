@@ -8,6 +8,7 @@ const SYMBOL_STATUS: Record<SymbolProgress['status'], { tone: Tone; mark: string
   pending: { tone: 'info', mark: '…', label: '待更新' },
   fetching: { tone: 'warn', mark: '⟳', label: '更新中' },
   done: { tone: 'good', mark: '✓', label: '已更新' },
+  current: { tone: 'info', mark: '✓', label: '已是最新' },
   manual: { tone: 'good', mark: '✓', label: '手動價' },
   missing: { tone: 'bad', mark: '✕', label: '取不到' },
 }
@@ -32,6 +33,7 @@ export function RoutineProgressPanel({ progress, detail, compact = false }: { pr
   const total = progress.symbols.length
   const settled = progress.symbols.filter((s) => s.status !== 'pending' && s.status !== 'fetching').length
   const missing = progress.symbols.filter((s) => s.status === 'missing').length
+  const current = progress.symbols.filter((s) => s.status === 'current').length
   const accountsDone = progress.accounts.filter((a) => a.status === 'done' || a.status === 'failed').length
   const failed = progress.accounts.filter((a) => a.status === 'failed').length
   const working = progress.accounts.find((a) => a.status === 'prices' || a.status === 'advising')
@@ -40,7 +42,7 @@ export function RoutineProgressPanel({ progress, detail, compact = false }: { pr
   const percent = finished ? 100 : steps === 0 ? 0 : Math.round(((settled + accountsDone) / steps) * 100)
 
   const headline = finished
-    ? `完成：${total - missing} 檔已更新${missing > 0 ? `、${missing} 檔取不到` : ''}・${progress.accounts.length - failed} 個策略完成${failed > 0 ? `、${failed} 個失敗` : ''}`
+    ? `完成：${total - missing - current} 檔已更新${current > 0 ? `、${current} 檔已是最新收盤（沒有重抓）` : ''}${missing > 0 ? `、${missing} 檔取不到` : ''}・${progress.accounts.length - failed} 個策略完成${failed > 0 ? `、${failed} 個失敗` : ''}`
     : `${working?.status === 'advising' ? `產生建議中（${working.name}）` : '更新收盤價'} ${settled}／${total} 檔・策略 ${accountsDone}／${progress.accounts.length}`
 
   return (

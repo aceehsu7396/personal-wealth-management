@@ -124,12 +124,15 @@ export interface AdviceInput {
   // (handbook 10 §7).
   accounts?: PaperAccount[]
   funds?: PaperFunds
+  // The Taiwan close due (closeDue): bars already cached up to it are not
+  // downloaded again.
+  due?: string
 }
 
 // Today's suggestions for an account (handbook 10 §7), saved on it.
-export async function adviseAccount({ account, strategy, policy, regime, today, onStep, weeklyDecisionDay, accounts, funds }: AdviceInput, deps: RoutineDeps = defaultDeps): Promise<PaperAccount> {
+export async function adviseAccount({ account, strategy, policy, regime, today, onStep, weeklyDecisionDay, accounts, funds, due }: AdviceInput, deps: RoutineDeps = defaultDeps): Promise<PaperAccount> {
   const symbols = [...new Set([...strategy.symbols, ...account.positions.map((p) => p.symbol)])]
-  const data = await deps.loadPriceData(symbols, isoDaysAgo(today, 1), today, (p) => onStep(`下載 ${formatSymbol(p.symbol)} ${p.done}/${p.total}`))
+  const data = await deps.loadPriceData(symbols, isoDaysAgo(today, 1), today, (p) => onStep(`下載 ${formatSymbol(p.symbol)} ${p.done}/${p.total}`), due)
   const held = Object.fromEntries(account.positions.map((p) => [p.symbol, { shares: p.shares, openedAt: p.openedAt }]))
   const chips = STRATEGY_TEMPLATES[strategy.template].chipData
     ? await deps.loadChipData(symbols, isoDaysAgo(today, 1), (p) => onStep(`下載 ${formatSymbol(p.symbol)} 法人買賣超 ${p.done + 1}/${p.total}`))
@@ -154,7 +157,8 @@ export function routineAccounts(accounts: PaperAccount[], strategies: TradingStr
 // What the routine is doing, for the progress panel.
 export interface SymbolProgress {
   symbol: string
-  status: 'pending' | 'fetching' | 'done' | 'missing' | 'manual'
+  // current: already at the close due, not fetched again.
+  status: 'pending' | 'fetching' | 'done' | 'current' | 'missing' | 'manual'
   price?: number
   date?: string
 }
@@ -180,6 +184,10 @@ export interface RoutineInput {
   today: string
   onStep: (s: string) => void
   weeklyDecisionDay?: number
+  // The Taiwan close due (closeDue). Symbols whose last close applied is
+  // already this one are not fetched again (a second run after the close
+  // only fetches what is behind, say a symbol added since); absent, all are.
+  due?: string
   // Prices typed in by hand (US accounts), over what was fetched.
   manual?: Record<string, Quote>
   // The cash pools: buys and sizing draw on the market's pool.
@@ -198,6 +206,8 @@ export interface RoutineResult {
   missing: string[]
   // Symbols that got a close.
   fetched: number
+  // Symbols already at the close due, not fetched again.
+  current: string[]
   // Missed sessions replayed before the latest one, oldest first.
   caughtUp: string[]
   // The newest Taiwan close fetched (null: none), to tell whether the
@@ -239,6 +249,19 @@ export function lastCloses(accounts: PaperAccount[]): Record<string, string> {
   return out
 }
 
+// The last price applied for each symbol, over every account.
+export function lastPrices(accounts: PaperAccount[]): Record<string, { price: number; date: string }> {
+  const out: Record<string, { price: number; date: string }> = {}
+  const see = (s: string, price: number, date?: string) => {
+    if (date && (!out[s] || date > out[s].date)) out[s] = { price, date }
+  }
+  for (const a of accounts) {
+    for (const [s, q] of Object.entries(a.quotes ?? {})) see(s, q.price, q.date)
+    for (const p of a.positions) see(p.symbol, p.lastPrice, p.lastPriceDate)
+  }
+  return out
+}
+
 // The missed sessions before each symbol's latest close, as one quote map
 // per date, oldest first: replayed through updatePrices so orders fill and
 // stops trigger on the day they would have.
@@ -258,8 +281,10 @@ export function missedDays(quotes: Record<string, FetchedQuote>): { date: string
 // fetched once), then suggestions for the accounts on paper cards. Orders
 // stay with the trader.
 export async function runPaperRoutine(input: RoutineInput, deps: RoutineDeps = defaultDeps): Promise<RoutineResult> {
-  const result: RoutineResult = { done: [], failed: [], missing: [], fetched: 0, caughtUp: [], latestClose: null }
+  const result: RoutineResult = { done: [], failed: [], missing: [], fetched: 0, current: [], caughtUp: [], latestClose: null }
   const since = lastCloses(input.accounts.map((a) => input.latest(a.id)))
+  // Shown as already current: symbols no account needed fetched.
+  const shownCurrent = new Set<string>()
   const caughtUp = new Set<string>()
   const advised = routineAccounts(input.accounts, input.strategies)
   const fetched: Record<string, FetchedQuote> = {}
@@ -289,7 +314,15 @@ export async function runPaperRoutine(input: RoutineInput, deps: RoutineDeps = d
     setAccount(account.id, { status: 'prices' })
     try {
       const symbols = priceSymbols(input.latest(account.id), strategy)
-      const need = symbols.filter((s) => !tried.has(s))
+      // Already at the close due in this account: not fetched or applied
+      // again (a run after one that got the close only does what is behind).
+      const own = lastPrices([input.latest(account.id)])
+      const isCurrent = (s: string) => !!input.due && s.startsWith('TW:') && (own[s]?.date ?? '') >= input.due
+      for (const s of symbols.filter((x) => isCurrent(x) && !tried.has(x) && !shownCurrent.has(x))) {
+        shownCurrent.add(s)
+        setSymbol(s, { status: 'current', price: own[s].price, date: own[s].date })
+      }
+      const need = symbols.filter((s) => !isCurrent(s) && !tried.has(s))
       Object.assign(
         fetched,
         await deps.fetchQuotes(
@@ -302,7 +335,7 @@ export async function runPaperRoutine(input: RoutineInput, deps: RoutineDeps = d
         ),
       )
       for (const s of need) tried.add(s)
-      const mine = Object.fromEntries(symbols.filter((s) => fetched[s]).map((s) => [s, fetched[s]]))
+      const mine = Object.fromEntries(symbols.filter((s) => !isCurrent(s) && fetched[s]).map((s) => [s, fetched[s]]))
       // Missed sessions first, one day at a time, each on that day's pool cash.
       for (const day of missedDays(mine)) {
         const all = input.accounts.map((a) => input.latest(a.id))
@@ -321,7 +354,7 @@ export async function runPaperRoutine(input: RoutineInput, deps: RoutineDeps = d
       if (strategy && advised.some((x) => x.account.id === account.id) && STRATEGY_TEMPLATES[strategy.template].backtestable) {
         progress.phase = 'advice'
         setAccount(account.id, { status: 'advising' })
-        input.save(await adviseAccount({ account: input.latest(account.id), strategy, policy: input.policy, regime: input.regime, today: input.today, onStep: step, weeklyDecisionDay: input.weeklyDecisionDay, accounts: input.accounts.map((a) => input.latest(a.id)), funds: input.funds }, deps))
+        input.save(await adviseAccount({ account: input.latest(account.id), strategy, policy: input.policy, regime: input.regime, today: input.today, onStep: step, weeklyDecisionDay: input.weeklyDecisionDay, accounts: input.accounts.map((a) => input.latest(a.id)), funds: input.funds, due: input.due }, deps))
         progress.phase = 'prices'
       }
       result.done.push(account.name)
@@ -335,7 +368,8 @@ export async function runPaperRoutine(input: RoutineInput, deps: RoutineDeps = d
   }
   result.fetched = Object.keys(fetched).length
   result.caughtUp = [...caughtUp].sort()
-  result.latestClose = latestTwClose(fetched)
+  result.current = [...shownCurrent].filter((s) => !fetched[s])
+  result.latestClose = latestTwClose({ ...Object.fromEntries(result.current.map((s) => [s, { date: since[s] }])), ...fetched })
   progress.phase = 'finished'
   report()
   return result

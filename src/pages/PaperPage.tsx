@@ -19,7 +19,7 @@ import { adviseAccount, fetchQuotes, priceSymbols, routineAccounts, runPaperRout
 import { RoutineProgressPanel } from '../components/paper/RoutineProgressPanel'
 import { PaperOverview } from '../components/paper/PaperOverview'
 import { AutoRanNote } from '../components/paper/AutoPaperRoutine'
-import { claimRoutine, releaseRoutine } from '../lib/paper/autoRoutine'
+import { claimRoutine, closeDue, releaseRoutine } from '../lib/paper/autoRoutine'
 import { useJourney } from '../lib/useJourney'
 import { useRegime } from '../lib/market/useRegime'
 import { OrderCheckList, PaperAssistant } from '../components/paper/PaperAssistant'
@@ -290,6 +290,7 @@ export function PaperPage() {
         policy,
         regime,
         today,
+        due: closeDue(new Date()),
         onStep: setBusy,
         weeklyDecisionDay,
         manual: manualQuotes(priceSymbols(account, strategy)),
@@ -307,14 +308,14 @@ export function PaperPage() {
         mark('advising', 'advice')
         setBusy(weekly ? '計算本週建議…' : '計算今日建議…')
         try {
-          save(await adviseAccount({ account: current(), strategy, policy, regime, today, onStep: setBusy, weeklyDecisionDay, accounts: useAppStore.getState().paperAccounts, funds: useAppStore.getState().paperFunds }))
+          save(await adviseAccount({ account: current(), strategy, policy, regime, today, onStep: setBusy, weeklyDecisionDay, accounts: useAppStore.getState().paperAccounts, funds: useAppStore.getState().paperFunds, due: closeDue(new Date()) }))
           mark('done', 'finished')
         } catch (e) {
           mark('failed', 'finished', describeAiError(e))
           throw e
         }
       }
-      setPaperRoutineRanAt(new Date().toISOString())
+      setPaperRoutineRanAt(new Date().toISOString(), res.latestClose ?? undefined)
     })
     releaseRoutine()
   }
