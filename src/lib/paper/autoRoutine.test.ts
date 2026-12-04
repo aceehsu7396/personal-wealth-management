@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
+import { setClosedDays } from '../market/tradingCalendar'
 import { awaitingClose, claimRoutine, closeDue, releaseRoutine, routineDue, taipeiDate } from './autoRoutine'
 
 // Taiwan time is UTC+8: 14:30 there is 06:30Z.
 const at = (iso: string) => new Date(iso)
+
+afterEach(() => setClosedDays([]))
 
 describe('closeDue', () => {
   it('is today from 14:30 on a weekday, the weekday before otherwise', () => {
@@ -14,6 +17,18 @@ describe('closeDue', () => {
     // Saturday and Sunday.
     expect(closeDue(at('2026-11-21T10:00:00Z'))).toBe('2026-11-20')
     expect(closeDue(at('2026-11-22T10:00:00Z'))).toBe('2026-11-20')
+  })
+
+  it('skips market holidays', () => {
+    // Friday 2026-12-25 closed (行憲紀念日).
+    setClosedDays(['2026-12-25'])
+    expect(closeDue(at('2026-12-25T08:00:00Z'))).toBe('2026-12-24')
+    expect(closeDue(at('2026-12-27T08:00:00Z'))).toBe('2026-12-24')
+    // Monday 12-28 before the close.
+    expect(closeDue(at('2026-12-28T02:00:00Z'))).toBe('2026-12-24')
+    // Ran Thursday after the close: nothing due on the holiday or the weekend.
+    expect(routineDue(at('2026-12-25T08:00:00Z'), '2026-12-24T07:00:00Z', '2026-12-24')).toBe(false)
+    expect(routineDue(at('2026-12-27T08:00:00Z'), '2026-12-24T07:00:00Z', '2026-12-24')).toBe(false)
   })
 })
 

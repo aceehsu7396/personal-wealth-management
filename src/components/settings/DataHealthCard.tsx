@@ -3,6 +3,7 @@ import { useAppStore } from '../../lib/storage/appStore'
 import { useDataHealth } from '../../lib/data/useDataHealth'
 import { STATUS_LABELS, type HealthStatus } from '../../lib/data/freshness'
 import { awaitingClose, closeDue, routineDue } from '../../lib/paper/autoRoutine'
+import { useMarketCalendar } from '../../lib/market/useMarketCalendar'
 import { Badge } from '../ui'
 import type { Tone } from '../ui/tone'
 
@@ -20,6 +21,8 @@ export function DataHealthCard() {
   const health = useDataHealth()
   const ranAt = useAppStore((s) => s.paperRoutineRanAt)
   const closeDate = useAppStore((s) => s.paperRoutineCloseDate)
+  // Re-renders once the market holidays are in.
+  useMarketCalendar()
   const hasAccounts = useAppStore((s) => s.paperAccounts.length > 0)
   const imported = useAppStore((s) => s.dailyResearchImported)
   const theses = useAppStore((s) => s.stockTheses)

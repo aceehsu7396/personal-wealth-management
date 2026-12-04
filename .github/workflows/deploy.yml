@@ -36,7 +36,27 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The weekday 14:30 run is for the Taiwan close: none on a market holiday
+  # (the published market-calendar.json), so it is skipped.
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      closed: ${{ steps.check.outputs.closed }}
+    steps:
+      - id: check
+        if: github.event_name == 'schedule' && github.event.schedule == '30 6 * * 1-5'
+        run: |
+          today=$(TZ=Asia/Taipei date +%F)
+          if curl -sf https://aceehsu7396.github.io/personal-wealth-management/data/market-calendar.json \
+            | jq -e --arg d "$today" 'any(.closed[]; . == $d)' > /dev/null; then
+            echo "$today 休市，略過收盤後的資料更新"
+            echo "closed=true" >> "$GITHUB_OUTPUT"
+          fi
+        continue-on-error: true
+
   build:
+    needs: gate
+    if: needs.gate.outputs.closed != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -53,10 +73,15 @@ jobs:
       - name: Restore last published data
         run: |
           mkdir -p public/data
-          for f in macro stocks stock-closes funds indices events valuation daily-research active-etf health; do
+          for f in macro stocks stock-closes funds indices events valuation daily-research active-etf market-calendar health; do
             curl -sf -o "public/data/$f.json" "https://aceehsu7396.github.io/personal-wealth-management/data/$f.json" \
               || rm -f "public/data/$f.json"
           done
+        continue-on-error: true
+      # Market holidays (TWSE schedule plus days found without trading):
+      # the data checks and the paper routine skip closed days.
+      - name: Fetch market holidays
+        run: npx tsx scripts/calendar-data.mts
         continue-on-error: true
       # Public macro data (FRED, 國發會, 主計總處, 證交所, 富邦) needs no API key
       # but blocks browsers, so it is fetched here and served with the site.

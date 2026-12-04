@@ -10,6 +10,7 @@
 //                                            jobs again or to notify
 import { execSync } from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { setClosedDays, type MarketCalendar } from '../src/lib/market/tradingCalendar.ts'
 import { checkFreshness, REPAIR_SCRIPTS, STATUS_LABELS, trackHealth, watchdogDecision, type DataFiles, type HealthFile } from '../src/lib/data/freshness.ts'
 
 const SITE = 'https://aceehsu7396.github.io/personal-wealth-management/data'
@@ -24,6 +25,7 @@ const FILES: Record<keyof DataFiles, string> = {
   brief: 'brief',
   dailyResearch: 'daily-research',
   activeEtf: 'active-etf',
+  calendar: 'market-calendar',
 }
 const live = process.argv.includes('--live')
 const log = (msg: string) => console.log(`[data-health] ${msg}`)
@@ -53,8 +55,11 @@ function summary(health: HealthFile): string {
 }
 
 const now = new Date()
+// Market holidays: no Taiwan close is due on them, so nothing counts as late.
 const prev = (await read('health')) as HealthFile | null
 let files = await readAll()
+const calendar = files.calendar as MarketCalendar | null | undefined
+if (calendar) setClosedDays(calendar.closed)
 
 if (live) {
   const health = trackHealth(prev, checkFreshness(files, now), now, {}, files.macro?.generatedAt ?? null)
@@ -81,7 +86,10 @@ if (live) {
     }
     for (const i of first) if (REPAIR_SCRIPTS[i.key] === script && i.status !== 'ok' && i.status !== 'warn') (tried[i.key] ??= []).push(`重跑 ${script}`)
   }
-  if (scripts.length > 0) files = await readAll()
+  if (scripts.length > 0) {
+    files = await readAll()
+    if (files.calendar) setClosedDays((files.calendar as MarketCalendar).closed)
+  }
   const health = trackHealth(prev, checkFreshness(files, now), now, tried, files.macro?.generatedAt ?? null)
   writeFileSync(`${DIR}/health.json`, JSON.stringify(health))
   log(`${DIR}/health.json：${summary(health)}`)

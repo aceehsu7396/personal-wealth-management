@@ -1,3 +1,5 @@
+import { isTradingDay, tradingDayBefore } from '../market/tradingCalendar'
+
 // 更新收盤價並產生建議 without pressing it (handbook 10 §7): the paper
 // accounts live in this browser, so no server can run them; instead the
 // site runs the routine itself once per trading day's close, when it is
@@ -14,17 +16,15 @@ const taipei = (now: Date) => new Date(now.getTime() + TAIPEI_MS)
 const isoOf = (d: Date) => d.toISOString().slice(0, 10)
 
 // The latest trading day whose close should be in by now (Taiwan time):
-// today from 14:30 on a weekday, otherwise the weekday before. Holidays
-// count as trading days here; the fetch then returns the last real close.
+// today from 14:30 on a trading day, otherwise the trading day before.
+// Market holidays come from the TWSE calendar (tradingCalendar.ts); a
+// closure it does not know (a typhoon day) counts as a trading day, and
+// the routine's retries until 17:30 cover it.
 export function closeDue(now: Date): string {
   const t = taipei(now)
-  const weekday = t.getUTCDay()
+  const today = isoOf(t)
   const ready = t.getUTCHours() > CLOSE_READY.hour || (t.getUTCHours() === CLOSE_READY.hour && t.getUTCMinutes() >= CLOSE_READY.minute)
-  if (weekday >= 1 && weekday <= 5 && ready) return isoOf(t)
-  const d = new Date(t)
-  do d.setUTCDate(d.getUTCDate() - 1)
-  while (d.getUTCDay() === 0 || d.getUTCDay() === 6)
-  return isoOf(d)
+  return ready && isTradingDay(today) ? today : tradingDayBefore(today)
 }
 
 // The Taiwan date of a run's timestamp.

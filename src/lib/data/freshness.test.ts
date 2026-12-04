@@ -17,6 +17,7 @@ const fresh = (): DataFiles => ({
   indices: { generatedAt: '2026-11-23T07:00:00Z', errors: [], series: { TAIEX: [{ date: '2026-11-23' }], GSPC: [{ date: '2026-11-20' }] } },
   valuation: { points: [{ date: '2026-11-20' }] },
   events: { generatedAt: '2026-11-23T07:00:00Z', errors: [] },
+  calendar: { generatedAt: '2026-11-23T07:00:00Z', years: [2026, 2027], errors: [] },
   funds: { generatedAt: '2026-11-23T07:00:00Z', errors: [], funds: [['A', 'a', 10, '2026-11-20', 'TWD']] },
   brief: { date: '2026-11-23' },
   dailyResearch: { runs: [{ date: '2026-11-23' }] },
@@ -26,6 +27,12 @@ const fresh = (): DataFiles => ({
 const statusOf = (files: DataFiles, key: string, now = NOW) => checkFreshness(files, now).find((i) => i.key === key)!
 
 describe('checkFreshness', () => {
+  it('needs this year\'s market holidays', () => {
+    const files = fresh()
+    expect(statusOf({ ...files, calendar: { ...files.calendar!, years: [2025] } }, 'calendar').status).toBe('late')
+    expect(statusOf({ ...files, calendar: null }, 'calendar').status).toBe('missing')
+  })
+
   it('passes data as new as it should be', () => {
     expect(checkFreshness(fresh(), NOW).filter((i) => i.status !== 'ok')).toEqual([])
   })

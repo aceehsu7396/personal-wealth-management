@@ -7,6 +7,7 @@ import { CHECK_EVERY_MS, awaitingClose, closeDue, routineDue, routineRunning, ta
 import { useRoutineRunner } from '../../lib/paper/useRoutineRunner'
 import { caughtUpNote, routineCounts } from '../../lib/paper/routine'
 import { RoutineProgressPanel } from './RoutineProgressPanel'
+import { useMarketCalendar } from '../../lib/market/useMarketCalendar'
 
 const timeOf = (iso: string) => new Date(iso).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Taipei' })
 
@@ -25,6 +26,8 @@ export function AutoPaperRoutine() {
   const hasAccounts = useAppStore((s) => s.paperAccounts.length > 0)
   const ranAt = useAppStore((s) => s.paperRoutineRanAt)
   const closeDate = useAppStore((s) => s.paperRoutineCloseDate)
+  // Market holidays first: on one, no close is due and nothing is fetched.
+  const calendarReady = useMarketCalendar()
   const [now, setNow] = useState(() => new Date())
   // Each attempt mounts a fresh runner; 0 = none showing.
   const [attempt, setAttempt] = useState(0)
@@ -53,7 +56,7 @@ export function AutoPaperRoutine() {
   }, [])
 
   // Offline (just after waking, say) it waits for the network.
-  const due = hasAccounts && online && !isDemoActive() && routineDue(now, ranAt, closeDate) && !routineRunning()
+  const due = hasAccounts && online && calendarReady && !isDemoActive() && routineDue(now, ranAt, closeDate) && !routineRunning()
   // A run that fetched nothing leaves the close due, so the next check
   // (or the computer waking) tries again.
   useEffect(() => {

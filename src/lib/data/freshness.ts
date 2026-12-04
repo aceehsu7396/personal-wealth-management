@@ -56,6 +56,8 @@ export interface DataFiles {
   funds?: { generatedAt: string; errors: string[]; funds: [string, string, number, string, string][] } | null
   brief?: { date: string } | null
   dailyResearch?: { runs: Dated[] } | null
+  // Market holidays (tradingCalendar.ts).
+  calendar?: { generatedAt: string; years: number[]; errors: string[] } | null
   activeEtf?: { generatedAt: string; sourceUpdated: string | null; top: string[]; history: Record<string, { dataDate: string }[]>; errors: string[] } | null
 }
 
@@ -163,6 +165,11 @@ export function checkFreshness(files: DataFiles, now: Date): HealthItem[] {
 
   const events = files.events?.generatedAt.slice(0, 10) ?? null
   add('events', '事件日曆', events, calendar(events, FRESHNESS_RULES.dailyDays), `事件日曆 ${events} 之後沒有更新`, files.events?.errors)
+  // This year's TWSE schedule must be in, or holidays look like trading days.
+  const holidays = files.calendar ? files.calendar.generatedAt.slice(0, 10) : null
+  const thisYear = Number(today.slice(0, 4))
+  const missingYear = !!files.calendar && !files.calendar.years.includes(thisYear)
+  add('calendar', '休市日', holidays, missingYear || calendar(holidays, FRESHNESS_RULES.dailyDays), missingYear ? `沒有 ${thisYear} 年的證交所休市日` : `休市日 ${holidays} 之後沒有更新`, files.calendar?.errors)
   const nav = files.funds ? maxOf(files.funds.funds.map((f) => f[3])) : null
   add('funds', '基金淨值', nav, calendar(nav, FRESHNESS_RULES.fundNavDays), `基金淨值停在 ${nav}`, files.funds?.errors)
   const brief = files.brief?.date ?? null
@@ -190,6 +197,7 @@ export const REPAIR_SCRIPTS: Record<string, string> = {
   valuation: 'valuation-data',
   activeEtf: 'active-etf',
   events: 'events-data',
+  calendar: 'calendar-data',
   funds: 'fund-nav',
   brief: 'brief-data',
 }
