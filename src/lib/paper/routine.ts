@@ -151,7 +151,7 @@ export async function adviseAccount({ account, strategy, policy, regime, today, 
     today,
   })
   const items = assistantItems({ strategy, account, statuses, data, policy, regime, accounts, funds }).map((i) =>
-    staleChips[i.symbol] ? { ...i, basis: [...i.basis, `法人買賣超只到 ${staleChips[i.symbol]}：FinMind 暫時取不到新資料（額度用完或連線失敗），先用已存的資料判斷；稍後再按一次會補上`] } : i,
+    staleChips[i.symbol] ? { ...i, basis: [...i.basis, `法人買賣超只到 ${staleChips[i.symbol]}：FinMind 暫時取不到新資料（額度用完或連線失敗）。籌碼訊號要最近每一天都有資料，所以這檔今天不判斷進出場；停損照常檢查。稍後再按一次就會補上`] } : i,
   )
   return withSnapshot(account, items, new Date().toISOString())
 }
