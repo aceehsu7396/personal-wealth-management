@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { useAppStore } from '../../lib/storage/appStore'
 import { useDataHealth } from '../../lib/data/useDataHealth'
 import { STATUS_LABELS, type HealthStatus } from '../../lib/data/freshness'
-import { closeDue, routineDue } from '../../lib/paper/autoRoutine'
+import { awaitingClose, closeDue, routineDue } from '../../lib/paper/autoRoutine'
 import { Badge } from '../ui'
 import type { Tone } from '../ui/tone'
 
@@ -19,6 +19,7 @@ const shortTime = (iso: string) =>
 export function DataHealthCard() {
   const health = useDataHealth()
   const ranAt = useAppStore((s) => s.paperRoutineRanAt)
+  const closeDate = useAppStore((s) => s.paperRoutineCloseDate)
   const hasAccounts = useAppStore((s) => s.paperAccounts.length > 0)
   const imported = useAppStore((s) => s.dailyResearchImported)
   const theses = useAppStore((s) => s.stockTheses)
@@ -29,8 +30,16 @@ export function DataHealthCard() {
     {
       label: '虛擬帳戶收盤更新',
       latest: ranAt ? shortTime(ranAt) : '—',
-      status: !hasAccounts ? 'ok' : routineDue(now, ranAt) ? 'late' : 'ok',
-      note: !hasAccounts ? '沒有虛擬交易中的策略' : routineDue(now, ranAt) ? `${closeDue(now)} 的收盤還沒更新：電腦醒來或打開網站就會自動補跑，錯過的交易日逐日處理` : '已更新到最近一次收盤',
+      status: !hasAccounts ? 'ok' : routineDue(now, ranAt, closeDate) || awaitingClose(now, ranAt, closeDate) ? 'late' : 'ok',
+      note: !hasAccounts
+        ? '沒有虛擬交易中的策略'
+        : awaitingClose(now, ranAt, closeDate)
+          ? `資料來源還沒有 ${closeDue(now)} 的收盤（目前是 ${closeDate}）：每 15 分鐘自動再抓，最晚到 17:30`
+          : routineDue(now, ranAt, closeDate)
+            ? `${closeDue(now)} 的收盤還沒更新：電腦醒來或打開網站就會自動補跑，錯過的交易日逐日處理`
+            : closeDate && closeDate < closeDue(now)
+              ? `${closeDue(now)} 沒有收盤資料（休市或資料延誤），目前是 ${closeDate} 的收盤`
+              : '已更新到最近一次收盤',
     },
     {
       label: '每日自動研究匯入',

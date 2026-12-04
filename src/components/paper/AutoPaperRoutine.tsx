@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useAppStore } from '../../lib/storage/appStore'
 import { describeAiError } from '../../lib/ai/client'
 import { isDemoActive } from '../../lib/demo/demoMode'
-import { CHECK_EVERY_MS, routineDue, routineRunning, taipeiDate } from '../../lib/paper/autoRoutine'
+import { CHECK_EVERY_MS, awaitingClose, closeDue, routineDue, routineRunning, taipeiDate } from '../../lib/paper/autoRoutine'
 import { useRoutineRunner } from '../../lib/paper/useRoutineRunner'
 import { caughtUpNote, routineCounts } from '../../lib/paper/routine'
 import { RoutineProgressPanel } from './RoutineProgressPanel'
@@ -24,6 +24,7 @@ export function AutoRanNote() {
 export function AutoPaperRoutine() {
   const hasAccounts = useAppStore((s) => s.paperAccounts.length > 0)
   const ranAt = useAppStore((s) => s.paperRoutineRanAt)
+  const closeDate = useAppStore((s) => s.paperRoutineCloseDate)
   const [now, setNow] = useState(() => new Date())
   // Each attempt mounts a fresh runner; 0 = none showing.
   const [attempt, setAttempt] = useState(0)
@@ -52,7 +53,7 @@ export function AutoPaperRoutine() {
   }, [])
 
   // Offline (just after waking, say) it waits for the network.
-  const due = hasAccounts && online && !isDemoActive() && routineDue(now, ranAt) && !routineRunning()
+  const due = hasAccounts && online && !isDemoActive() && routineDue(now, ranAt, closeDate) && !routineRunning()
   // A run that fetched nothing leaves the close due, so the next check
   // (or the computer waking) tries again.
   useEffect(() => {
@@ -93,6 +94,7 @@ function Runner({ onClose }: { onClose: () => void }) {
       {progress && <RoutineProgressPanel progress={progress} detail={step} compact />}
       {error && <p className="mt-2 text-xs text-red-700 dark:text-red-400">{error}</p>}
       {result && !routineCounts(result) && <p className="mt-2 text-xs text-red-700 dark:text-red-400">一個收盤價都沒有取得（可能網路還沒連上），網路恢復或 5 分鐘後會自動再試</p>}
+      {result && <LateCloseNote latest={result.latestClose} />}
       {result && caughtUpNote(result) && <p className="mt-2 text-xs text-gray-700 dark:text-gray-300">{caughtUpNote(result)}</p>}
       {result && result.failed.length > 0 && <p className="mt-2 text-xs text-red-700 dark:text-red-400">{result.failed.map((f) => `${f.name} 失敗：${describeAiError(f.error)}`).join('；')}</p>}
       {finished && (
@@ -101,5 +103,19 @@ function Runner({ onClose }: { onClose: () => void }) {
         </Link>
       )}
     </div>
+  )
+}
+
+// The run got an older close than the day's: FinMind not out yet (it tries
+// again), or, from 17:30, a holiday or late data.
+export function LateCloseNote({ latest }: { latest: string | null }) {
+  const now = new Date()
+  const due = closeDue(now)
+  if (!latest || latest >= due) return null
+  return (
+    <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+      資料來源還沒有 {due} 的收盤，這次用的是 {latest} 的收盤；
+      {awaitingClose(now, now.toISOString(), latest) ? '15 分鐘後自動再抓，最晚到 17:30' : '已過 17:30，視為休市或資料延誤，下個交易日收盤後再更新'}
+    </p>
   )
 }

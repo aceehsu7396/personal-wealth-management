@@ -1225,6 +1225,9 @@ export const AppDataSchema = z.object({
   dailyResearchRetryImported: z.string().optional(),
   // When 更新收盤價並產生建議 last ran (by hand or automatically), ISO time.
   paperRoutineRanAt: z.string().optional(),
+  // The newest Taiwan close that run got: older than the day's means
+  // FinMind was not out yet, and the run tries again.
+  paperRoutineCloseDate: z.string().optional(),
   paperAccounts: z.array(PaperAccountSchema).default([]),
   paperFunds: PaperFundsSchema.default({}),
   watchlist: z.array(WatchItemSchema).default([]),

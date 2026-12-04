@@ -200,6 +200,9 @@ export interface RoutineResult {
   fetched: number
   // Missed sessions replayed before the latest one, oldest first.
   caughtUp: string[]
+  // The newest Taiwan close fetched (null: none), to tell whether the
+  // day's close was out yet.
+  latestClose: string | null
 }
 
 // One line for the summary when missed sessions were replayed.
@@ -208,6 +211,15 @@ export function caughtUpNote(result: Pick<RoutineResult, 'caughtUp'>): string | 
   if (d.length === 0) return null
   const range = d.length === 1 ? d[0] : `${d[0]}～${d.at(-1)}`
   return `補跑了錯過的 ${d.length} 個交易日（${range}）：掛單與停損已依當天價格處理；建議只依最新收盤產生`
+}
+
+// The newest close among the Taiwan symbols fetched.
+export function latestTwClose(fetched: Record<string, { date: string }>): string | null {
+  const dates = Object.entries(fetched)
+    .filter(([s]) => s.startsWith('TW:'))
+    .map(([, q]) => q.date)
+    .sort()
+  return dates.at(-1) ?? null
 }
 
 // A run that got no close at all (offline just after waking, say) does
@@ -246,7 +258,7 @@ export function missedDays(quotes: Record<string, FetchedQuote>): { date: string
 // fetched once), then suggestions for the accounts on paper cards. Orders
 // stay with the trader.
 export async function runPaperRoutine(input: RoutineInput, deps: RoutineDeps = defaultDeps): Promise<RoutineResult> {
-  const result: RoutineResult = { done: [], failed: [], missing: [], fetched: 0, caughtUp: [] }
+  const result: RoutineResult = { done: [], failed: [], missing: [], fetched: 0, caughtUp: [], latestClose: null }
   const since = lastCloses(input.accounts.map((a) => input.latest(a.id)))
   const caughtUp = new Set<string>()
   const advised = routineAccounts(input.accounts, input.strategies)
@@ -323,6 +335,7 @@ export async function runPaperRoutine(input: RoutineInput, deps: RoutineDeps = d
   }
   result.fetched = Object.keys(fetched).length
   result.caughtUp = [...caughtUp].sort()
+  result.latestClose = latestTwClose(fetched)
   progress.phase = 'finished'
   report()
   return result

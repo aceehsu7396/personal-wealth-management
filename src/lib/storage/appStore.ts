@@ -184,7 +184,7 @@ interface AppStore extends AppData {
   importDailyResearch: (run: DailyRun) => void
   // An imported run's backtests redone later the same day (only those).
   importDailyRetry: (run: DailyRun) => void
-  setPaperRoutineRanAt: (at: string) => void
+  setPaperRoutineRanAt: (at: string, closeDate?: string) => void
   addPaperAccount: (entry: Omit<PaperAccount, 'id' | 'createdAt'>) => string
   // A strategy card into paper trading in its market's pool (開發中 → 虛擬交易):
   // the account id, or null when the pool still needs its capital or the
@@ -261,6 +261,7 @@ function toAppData(state: AppData): AppData {
     dailyResearchImported: state.dailyResearchImported,
     dailyResearchRetryImported: state.dailyResearchRetryImported,
     paperRoutineRanAt: state.paperRoutineRanAt,
+    paperRoutineCloseDate: state.paperRoutineCloseDate,
     paperAccounts: state.paperAccounts,
     paperFunds: state.paperFunds,
     watchlist: state.watchlist,
@@ -585,7 +586,7 @@ export const useAppStore = create<AppStore>()(
 
       setStrategyLibrary: (library) => set({ strategyLibrary: library }),
       setWeeklyDecisionDay: (day) => set({ tradingPrefs: { weeklyDecisionDay: day } }),
-      setPaperRoutineRanAt: (at) => set({ paperRoutineRanAt: at }),
+      setPaperRoutineRanAt: (at, closeDate) => set({ paperRoutineRanAt: at, paperRoutineCloseDate: closeDate }),
       importDailyResearch: (run) =>
         set((state) => {
           if (state.dailyResearchImported && run.date <= state.dailyResearchImported) return {}

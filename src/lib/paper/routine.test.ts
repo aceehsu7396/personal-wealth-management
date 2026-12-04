@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Bar } from '../market/priceHistory'
 import type { PaperAccount, TradingStrategy } from '../storage/schema'
 import { createDefaultInvestmentPolicy } from '../storage/schema'
-import { caughtUpNote, lastCloses, missedDays, routineCounts, priceSymbols, routineAccounts, runPaperRoutine, type RoutineDeps, type RoutineProgress } from './routine'
+import { caughtUpNote, lastCloses, latestTwClose, missedDays, routineCounts, priceSymbols, routineAccounts, runPaperRoutine, type RoutineDeps, type RoutineProgress } from './routine'
 
 const bars: Bar[] = Array.from({ length: 60 }, (_, i) => {
   const d = new Date(Date.UTC(2026, 7, 1 + i))
@@ -42,7 +42,7 @@ describe('runPaperRoutine', () => {
       { accounts: Object.values(store), strategies, policy: createDefaultInvestmentPolicy(), regime: null, today: last.date, onStep: () => {}, latest: (id) => store[id], save: (a) => (store[a.id] = a) },
       deps,
     )
-    expect(res).toEqual({ done: ['a', 'b'], failed: [], missing: [], fetched: 2, caughtUp: [] })
+    expect(res).toEqual({ done: ['a', 'b'], failed: [], missing: [], fetched: 2, caughtUp: [], latestClose: last.date })
     expect(store.a.positions[0].lastPrice).toBe(1010)
     expect(store.b.positions[0].lastPrice).toBe(1010)
     expect(store.b.quotes?.['TW:1111'].price).toBe(1010)
@@ -178,5 +178,13 @@ describe('routine summary', () => {
   it('names the replayed days', () => {
     expect(caughtUpNote({ caughtUp: [] })).toBeNull()
     expect(caughtUpNote({ caughtUp: ['2026-08-04', '2026-08-05'] })).toContain('2 個交易日（2026-08-04～2026-08-05）')
+  })
+})
+
+describe('latestTwClose', () => {
+  it('is the newest Taiwan close, ignoring other markets', () => {
+    expect(latestTwClose({ 'TW:2330': { date: '2026-12-03' }, 'TW:2454': { date: '2026-12-04' }, 'US:AAPL': { date: '2026-12-05' } })).toBe('2026-12-04')
+    expect(latestTwClose({ 'US:AAPL': { date: '2026-12-03' } })).toBeNull()
+    expect(latestTwClose({})).toBeNull()
   })
 })

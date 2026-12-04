@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claimRoutine, closeDue, releaseRoutine, routineDue, taipeiDate } from './autoRoutine'
+import { awaitingClose, claimRoutine, closeDue, releaseRoutine, routineDue, taipeiDate } from './autoRoutine'
 
 // Taiwan time is UTC+8: 14:30 there is 06:30Z.
 const at = (iso: string) => new Date(iso)
@@ -31,6 +31,24 @@ describe('routineDue', () => {
     expect(routineDue(after, '2026-11-20T08:00:00Z')).toBe(true)
     // Missed Friday's close: catches up on the weekend.
     expect(routineDue(at('2026-11-21T03:00:00Z'), '2026-11-19T08:00:00Z')).toBe(true)
+  })
+
+  it('tries again every 15 minutes until 17:30 while the close is not out', () => {
+    // Monday 2026-11-23: ran at 14:35 and got Friday's close.
+    const ran = '2026-11-23T06:35:00Z'
+    expect(routineDue(at('2026-11-23T06:45:00Z'), ran, '2026-11-20')).toBe(false)
+    expect(routineDue(at('2026-11-23T06:50:00Z'), ran, '2026-11-20')).toBe(true)
+    expect(awaitingClose(at('2026-11-23T06:45:00Z'), ran, '2026-11-20')).toBe(true)
+    // Got Monday's close: done.
+    expect(routineDue(at('2026-11-23T08:00:00Z'), ran, '2026-11-23')).toBe(false)
+    expect(awaitingClose(at('2026-11-23T08:00:00Z'), ran, '2026-11-23')).toBe(false)
+    // A run before 17:30 that still got Friday's tries once more, even later.
+    expect(routineDue(at('2026-11-23T12:00:00Z'), '2026-11-23T09:20:00Z', '2026-11-20')).toBe(true)
+    // A run from 17:30 on stands (a holiday, or the data late).
+    expect(routineDue(at('2026-11-23T12:00:00Z'), '2026-11-23T09:30:00Z', '2026-11-20')).toBe(false)
+    expect(awaitingClose(at('2026-11-23T12:00:00Z'), '2026-11-23T09:30:00Z', '2026-11-20')).toBe(false)
+    // No Taiwan close fetched (US accounts only): the run stands.
+    expect(routineDue(at('2026-11-23T08:00:00Z'), ran, undefined)).toBe(false)
   })
 
   it('reads timestamps in Taiwan time', () => {

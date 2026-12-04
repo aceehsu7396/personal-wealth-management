@@ -42,7 +42,7 @@ export function useRoutineRunner() {
         onProgress: setProgress,
       })
       setResult(res)
-      if (routineCounts(res)) setRanAt(new Date().toISOString())
+      if (routineCounts(res)) setRanAt(new Date().toISOString(), res.latestClose ?? undefined)
     } finally {
       setStep(null)
       releaseRoutine()

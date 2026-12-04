@@ -30,8 +30,18 @@ export function closeDue(now: Date): string {
 // The Taiwan date of a run's timestamp.
 export const taipeiDate = (iso: string) => isoOf(taipei(new Date(iso)))
 
-// Due when no run has happened since that close was published.
-export function routineDue(now: Date, ranAt: string | undefined): boolean {
+// A run after the close that got an older close (FinMind not out yet)
+// tries again every so often until this time; after it the day is taken
+// as a holiday or the data as late, and the run stands.
+export const CLOSE_GIVE_UP = { hour: 17, minute: 30 }
+export const RETRY_EVERY_MS = 15 * 60 * 1000
+
+const before = (t: Date, at: { hour: number; minute: number }) => t.getUTCHours() < at.hour || (t.getUTCHours() === at.hour && t.getUTCMinutes() < at.minute)
+
+// Due when no run has happened since that close was published, or the
+// run after it got only an older close and may try again. `closeDate` is
+// the newest Taiwan close that run got (absent: none, or an older run).
+export function routineDue(now: Date, ranAt: string | undefined, closeDate?: string): boolean {
   if (!ranAt) return true
   const due = closeDue(now)
   const ran = taipei(new Date(ranAt))
@@ -39,8 +49,15 @@ export function routineDue(now: Date, ranAt: string | undefined): boolean {
   if (ranDate > due) return false
   if (ranDate < due) return true
   // Same day: only a run after the close counts.
-  return ran.getUTCHours() < CLOSE_READY.hour || (ran.getUTCHours() === CLOSE_READY.hour && ran.getUTCMinutes() < CLOSE_READY.minute)
+  if (before(ran, CLOSE_READY)) return true
+  if (closeDate === undefined || closeDate >= due) return false
+  // It got an older close: again later, while the day's close may still come.
+  return before(ran, CLOSE_GIVE_UP) && now.getTime() - Date.parse(ranAt) >= RETRY_EVERY_MS
 }
+
+// The run got an older close than the one due, and will try again.
+export const awaitingClose = (now: Date, ranAt: string | undefined, closeDate?: string) =>
+  !!ranAt && closeDate !== undefined && closeDate < closeDue(now) && taipeiDate(ranAt) === closeDue(now) && !before(taipei(new Date(ranAt)), CLOSE_READY) && before(taipei(new Date(ranAt)), CLOSE_GIVE_UP)
 
 // One routine at a time across the page: the automatic run and the buttons.
 let running = false
