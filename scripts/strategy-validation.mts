@@ -99,7 +99,8 @@ const priority = (s: string, date: string) => rankAt(date).get(s) ?? 9999
 // The registered trials (附錄 I §2)
 // ---------------------------------------------------------------------------
 
-type Bench = 'B' | '0050' | 'mix'
+// F1, F2 are compared with S4 itself (附錄 I §2.3); B is listed for reference.
+type Bench = 'B' | '0050' | 'mix' | 'S4'
 interface Trial {
   id: string
   label: string
@@ -125,8 +126,8 @@ const TRIAL_LIST: Trial[] = [
   { id: 'S12', label: '投信籌碼濾網 10 日', template: 'trust_flow', params: P('trust_flow', { flowDays: 10, atrStop: 0 }), universe: 'U150', bench: 'B', minTrades: 30 },
   { id: 'S13', label: '月營收驚喜（10 個百分點）', template: 'revenue_drift', params: P('revenue_drift', { surprisePct: 10, atrStop: 0 }), universe: 'U150', bench: 'B', minTrades: 30 },
   { id: 'S14', label: '盈餘驚喜（1 個標準差）', template: 'earnings_drift', params: P('earnings_drift', { sueMin: 1, atrStop: 0 }), universe: 'U150', bench: 'B', minTrades: 30 },
-  { id: 'F1', label: 'S4 ＋ 融資濾網 20%', template: 'ma_cross', params: P('ma_cross', { fast: 20, slow: 120, atrStop: 3, marginRiseMax: 20 }), universe: 'U150', bench: 'B', minTrades: 30 },
-  { id: 'F2', label: 'S4 ＋ 放空濾網 20%', template: 'ma_cross', params: P('ma_cross', { fast: 20, slow: 120, atrStop: 3, shortRiseMax: 20 }), universe: 'U150', bench: 'B', minTrades: 30 },
+  { id: 'F1', label: 'S4 ＋ 融資濾網 20%', template: 'ma_cross', params: P('ma_cross', { fast: 20, slow: 120, atrStop: 3, marginRiseMax: 20 }), universe: 'U150', bench: 'S4', minTrades: 30 },
+  { id: 'F2', label: 'S4 ＋ 放空濾網 20%', template: 'ma_cross', params: P('ma_cross', { fast: 20, slow: 120, atrStop: 3, shortRiseMax: 20 }), universe: 'U150', bench: 'S4', minTrades: 30 },
 ]
 if (TRIAL_LIST.length !== TRIALS) throw new Error('試驗數和附錄 I 不符')
 
@@ -186,7 +187,8 @@ const holdOf = (data: Record<string, Bar[]>, start: string) =>
 const run0050 = holdOf({ 'TW:0050': etf['TW:0050'] }, BACKTEST_START)
 const run0050From2018 = holdOf({ 'TW:0050': etf['TW:0050'] }, ETF_MIX_START)
 const runMix = holdOf(Object.fromEntries(ETF_MIX.map((s) => [s, etf[s]])), ETF_MIX_START)
-const benchOf = (t: Trial): BacktestResult => (t.bench === 'B' ? runB : t.bench === 'mix' ? runMix : t.universe === 'DUAL' ? run0050From2018 : run0050)
+const runsById = new Map<string, BacktestResult>()
+const benchOf = (t: Trial): BacktestResult => (t.bench === 'S4' ? runsById.get('S4')! : t.bench === 'B' ? runB : t.bench === 'mix' ? runMix : t.universe === 'DUAL' ? run0050From2018 : run0050)
 const ref0050 = (t: Trial) => (startOf(t) === ETF_MIX_START ? run0050From2018 : run0050)
 
 // ---------------------------------------------------------------------------
@@ -203,6 +205,7 @@ interface Outcome {
   benchOos: BacktestStats | null
   main: ReturnType<typeof outOfSampleVerdict>
   vs0050: ReturnType<typeof outOfSampleVerdict>
+  vsB: ReturnType<typeof outOfSampleVerdict> | null
   trades: number
   enoughTrades: boolean
   deflated: number | null
@@ -218,6 +221,7 @@ const monthEndsBetween = (from: string, to: string) => {
 const outcomes: Outcome[] = []
 for (const t of TRIAL_LIST) {
   const result = runBacktest(inputOf(t))
+  runsById.set(t.id, result)
   const bench = benchOf(t)
   const s = statsOf(result)
   const b = statsOf(bench)
@@ -238,6 +242,7 @@ for (const t of TRIAL_LIST) {
     benchOos: b.outOfSample,
     main: outOfSampleVerdict(s.outOfSample, b.outOfSample),
     vs0050: outOfSampleVerdict(s.outOfSample, statsOf(ref0050(t)).outOfSample),
+    vsB: t.bench === 'S4' ? outOfSampleVerdict(s.outOfSample, statsOf(runB).outOfSample) : null,
     trades,
     enoughTrades: trades >= t.minTrades,
     deflated: d,
@@ -260,19 +265,24 @@ const checks: Check[] = []
 
 // 1. Truncation: every fill up to the cut is the same as with all data.
 const CUT = '2020-06-30'
-const fills = (r: BacktestResult, upTo: string) =>
+// Risk parity's partial sells and top-ups leave several closed trades per
+// buy, carrying the first buy's date and the averaged price, so its buys
+// are checked through the daily equity (which every fill moves) instead.
+const fills = (r: BacktestResult, upTo: string, buys: boolean) =>
   [
-    ...r.trades.filter((x) => x.entryDate <= upTo).map((x) => `B ${x.symbol} ${x.entryDate} ${x.entryPrice.toFixed(4)}`),
+    ...(buys ? [...new Set(r.trades.filter((x) => x.entryDate <= upTo).map((x) => `B ${x.symbol} ${x.entryDate} ${x.entryPrice.toFixed(4)}`))] : []),
     ...r.trades.filter((x) => x.exitDate <= upTo && x.exitReason !== 'end').map((x) => `S ${x.symbol} ${x.exitDate} ${x.exitPrice.toFixed(4)} ${x.shares}`),
+    ...r.dates.flatMap((d, i) => (d <= upTo ? [`E ${d} ${r.equity[i].toFixed(2)}`] : [])),
   ].sort()
 for (const o of outcomes) {
   const cut = runBacktest(inputOf(o.trial, CUT))
   // Orders decided on the cut day fill after it: compare up to the day before.
   const before = calendar.filter((d) => d < CUT).at(-1)!
-  const a = fills(o.result, before)
-  const b = fills(cut, before)
+  const buys = o.trial.template !== 'risk_parity'
+  const a = fills(o.result, before, buys)
+  const b = fills(cut, before, buys)
   const same = a.length === b.length && a.every((x, i) => x === b[i])
-  checks.push({ label: `截斷測試 ${o.trial.id}`, passed: same, detail: same ? `${a.length} 筆成交相同` : `完整 ${a.length} 筆、截斷 ${b.length} 筆，第一個不同：${a.find((x, i) => x !== b[i]) ?? b.find((x, i) => x !== a[i])}` })
+  checks.push({ label: `截斷測試 ${o.trial.id}`, passed: same, detail: same ? `${a.filter((x) => !x.startsWith('E')).length} 筆成交與 ${a.filter((x) => x.startsWith('E')).length} 日權益相同` : `完整 ${a.length} 筆、截斷 ${b.length} 筆，第一個不同：${a.find((x, i) => x !== b[i]) ?? b.find((x, i) => x !== a[i])}` })
 }
 log('截斷測試完成')
 
@@ -443,7 +453,7 @@ const conclusionOf = (o: Outcome): Conclusion => {
   if (!o.main.passed || !o.enoughTrades || (o.deflated ?? 0) < 0.95) return '無效'
   return o.subperiods.every((p) => p.passed) ? '有效' : '有效但不穩定'
 }
-const benchLabel = (t: Trial) => (t.bench === 'B' ? '名單全買（B）' : t.bench === 'mix' ? '三檔 ETF 各 1/3 持有' : '持有 0050')
+const benchLabel = (t: Trial) => (t.bench === 'S4' ? 'S4 本身（不加濾網）' : t.bench === 'B' ? '名單全買（B）' : t.bench === 'mix' ? '三檔 ETF 各 1/3 持有' : '持有 0050')
 
 const lines: string[] = [
   '# 策略驗證結果（附錄 I）',
@@ -474,6 +484,7 @@ const lines: string[] = [
   ...outcomes.flatMap((o) => [
     `### ${o.trial.id} ${o.trial.label}（${conclusionOf(o)}）`,
     `- 主要比較對象：${benchLabel(o.trial)}。${o.main.reason}`,
+    ...(o.vsB ? [`- 對名單全買 B（參考）：${o.vsB.reason}`] : []),
     `- 對 0050（參考）：${o.vs0050.reason}`,
     `- 子期間：${o.subperiods.map((p) => `${p.from.slice(0, 7)}～${p.to.slice(0, 7)} ${p.passed ? '✓' : '✗'}（${p.reason}）`).join('；')}`,
     `- 成交筆數（含期末平倉）${o.turnoverTrades}；全期勝率 ${pct(o.full.winRate)}；曝險 ${pct(o.full.exposure)}`,
