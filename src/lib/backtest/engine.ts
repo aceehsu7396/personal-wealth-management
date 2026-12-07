@@ -192,11 +192,20 @@ function rollingFlow(bars: Bar[], chips: ChipSeries | undefined, days: number): 
 // percent per day; NaN before then.
 function rollingVol(closes: number[], days: number): number[] {
   const out = new Array<number>(closes.length).fill(NaN)
-  for (let i = days; i < closes.length; i++) {
-    const rets: number[] = []
-    for (let k = i - days + 1; k <= i; k++) rets.push(closes[k] / closes[k - 1] - 1)
-    const mean = rets.reduce((a, b) => a + b, 0) / rets.length
-    out[i] = Math.sqrt(rets.reduce((a, r) => a + (r - mean) ** 2, 0) / (rets.length - 1)) * 100
+  const ret = (k: number) => closes[k] / closes[k - 1] - 1
+  // Running sums over the window of returns ending at i.
+  let sum = 0
+  let sq = 0
+  for (let i = 1; i < closes.length; i++) {
+    const r = ret(i)
+    sum += r
+    sq += r * r
+    if (i > days) {
+      const old = ret(i - days)
+      sum -= old
+      sq -= old * old
+    }
+    if (i >= days) out[i] = Math.sqrt(Math.max(0, (sq - (sum * sum) / days) / (days - 1))) * 100
   }
   return out
 }
