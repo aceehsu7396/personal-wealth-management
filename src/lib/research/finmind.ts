@@ -21,6 +21,8 @@ export type FinMindDataset =
   | 'TaiwanExchangeRate'
   | 'TaiwanStockInstitutionalInvestorsBuySell'
   | 'TaiwanStockMarginPurchaseShortSale'
+  | 'TaiwanDailyShortSaleBalances'
+  | 'TaiwanStockMonthRevenue'
   | 'TaiwanStockShareholding'
   | 'TaiwanStockTotalReturnIndex'
   | 'TaiwanStockTotalInstitutionalInvestors'

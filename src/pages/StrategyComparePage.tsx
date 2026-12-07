@@ -11,9 +11,10 @@ import {
   summarizeComparison,
   toSavedRows,
 } from '../lib/backtest/compare'
-import { marketCosts, type BacktestInput, type ChipSeries, type SizingMode } from '../lib/backtest/engine'
+import { marketCosts, type BacktestInput, type ChipSeries, type ExtraSeries, type SizingMode } from '../lib/backtest/engine'
 import { loadChipData, loadPriceData } from '../lib/backtest/data'
-import { BACKTEST_SETTING_HELP, STRATEGY_TEMPLATES, defaultParams, formatSymbol, parseSymbolList, resolveParams } from '../lib/backtest/templates'
+import { loadExtraData } from '../lib/backtest/extraData'
+import { BACKTEST_SETTING_HELP, STRATEGY_TEMPLATES, dataNeedsOf, defaultParams, formatSymbol, parseSymbolList, resolveParams, type ExtraKind } from '../lib/backtest/templates'
 import { calmarOf } from '../lib/backtest/passRule'
 import { compareEntriesOf, useLibrary, withCompareSet } from '../lib/backtest/library'
 import { findDuplicate } from '../lib/backtest/cardGroups'
@@ -58,6 +59,9 @@ interface Loaded {
   end: string
   data: Record<string, Bar[]>
   chips?: Record<string, ChipSeries>
+  // Other data beyond prices, and the kinds already loaded.
+  extra?: Record<string, ExtraSeries>
+  extraKinds?: ExtraKind[]
 }
 
 // Comparison and backtest (handbook 10 §6, §6.5): the library's templates
@@ -150,7 +154,7 @@ function ComparePage() {
 
   // Prices (and flows when a template needs them), reusing what this
   // visit already loaded.
-  async function ensureData(key: string, from: string, to: string, needChips: boolean): Promise<Loaded> {
+  async function ensureData(key: string, from: string, to: string, needChips: boolean, needs: ExtraKind[] = []): Promise<Loaded> {
     const list = key.split(',')
     let source = loaded && loaded.symbol === key && loaded.start === from && loaded.end === to ? loaded : null
     if (!source) {
@@ -165,6 +169,17 @@ function ComparePage() {
         source = { ...source, chips: await loadChipData(list, from, (p) => setStatus({ kind: 'loading', message: `下載 ${formatSymbol(p.symbol)} 法人買賣超（FinMind）` })) }
       } catch {
         // The chip row shows why it did not run; the rest still do.
+      }
+    }
+    const lacking = needs.filter((k) => !source!.extraKinds?.includes(k))
+    if (lacking.length > 0 && list.every((x) => x.startsWith('TW:'))) {
+      try {
+        const got = await loadExtraData(list, from, lacking, to, (p) => setStatus({ kind: 'loading', message: `下載 ${formatSymbol(p.symbol)} 其他資料（FinMind）` }))
+        const merged: Record<string, ExtraSeries> = { ...source.extra }
+        for (const [s, e] of Object.entries(got)) merged[s] = { ...merged[s], ...e }
+        source = { ...source, extra: merged, extraKinds: [...(source.extraKinds ?? []), ...lacking] }
+      } catch {
+        // Those rows show why they did not run; the rest still do.
       }
     }
     setLoaded(source)
@@ -186,13 +201,19 @@ function ComparePage() {
     if (start >= end) return setStatus({ kind: 'error', message: '開始日期須早於結束日期' })
     if (!active.some((e) => e.role === 'signal')) return setStatus({ kind: 'error', message: '至少要勾選一個訊號範本' })
     try {
-      const source = await ensureData(symbol, start, end, active.some((e) => STRATEGY_TEMPLATES[e.template].chipData))
+      const source = await ensureData(
+        symbol,
+        start,
+        end,
+        active.some((e) => STRATEGY_TEMPLATES[e.template].chipData),
+        [...new Set(active.flatMap((e) => dataNeedsOf(e.template, e.params)))],
+      )
       setStatus({ kind: 'loading', message: '計算中…' })
       // Let the message paint before the synchronous runs.
       await new Promise((r) => setTimeout(r, 0))
       const result = runComparison({
         entries: active,
-        base: { data: source.data, chips: source.chips, start, end, initialCapital: capital, costs: marketCosts(discount, usFee), sizing: { mode: sizing, riskPercent: risk }, cadence, decisionDay },
+        base: { data: source.data, chips: source.chips, extra: source.extra, start, end, initialCapital: capital, costs: marketCosts(discount, usFee), sizing: { mode: sizing, riskPercent: risk }, cadence, decisionDay },
         oosFraction: oos / 100,
         maxDrawdownLimitPercent: policy.maxDrawdownTolerancePercent,
         priorTrials: priorTrialsFor(symbol, comparisons),
@@ -258,7 +279,7 @@ function ComparePage() {
     setDive(key)
     const row = current.rows.find((r) => r.entry.key === key)
     try {
-      await ensureData(current.symbol, current.start, current.end, row ? !!STRATEGY_TEMPLATES[row.entry.template].chipData : false)
+      await ensureData(current.symbol, current.start, current.end, row ? !!STRATEGY_TEMPLATES[row.entry.template].chipData : false, row ? dataNeedsOf(row.entry.template, row.entry.params) : [])
       setStatus({ kind: 'idle' })
     } catch (e) {
       setStatus({ kind: 'error', message: describeAiError(e) })
@@ -278,6 +299,7 @@ function ComparePage() {
             params: diveRow.entry.params,
             data: loaded.data,
             chips: loaded.chips,
+            extra: loaded.extra,
             start: current.start,
             end: current.end,
             initialCapital: current.initialCapital,

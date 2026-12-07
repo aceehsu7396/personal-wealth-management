@@ -4,7 +4,8 @@ import { fetchLatestTwseBar, fetchTwseBarsSince, isoDaysAgo, TWSE_REQUEST_GAP_MS
 import { fetchDataset } from '../research/finmind'
 import { symbolStatus } from '../backtest/engine'
 import { loadChipData, loadPriceData } from '../backtest/data'
-import { STRATEGY_TEMPLATES, formatSymbol } from '../backtest/templates'
+import { STRATEGY_TEMPLATES, dataNeedsOf, formatSymbol, type ExtraKind } from '../backtest/templates'
+import { loadExtraData } from '../backtest/extraData'
 import { updatePrices, type Quote } from './paperAccount'
 import { assistantItems, withSnapshot } from './assistant'
 import { poolOf } from './fund'
@@ -107,9 +108,13 @@ export interface RoutineDeps {
   fetchQuotes: typeof fetchQuotes
   loadPriceData: typeof loadPriceData
   loadChipData: typeof loadChipData
+  // Other data beyond prices (handbook 附錄 I templates and filters).
+  loadExtraData?: typeof loadExtraData
 }
 
-const defaultDeps: RoutineDeps = { fetchQuotes, loadPriceData, loadChipData }
+const defaultDeps: RoutineDeps = { fetchQuotes, loadPriceData, loadChipData, loadExtraData }
+
+const EXTRA_LABELS: Record<ExtraKind, string> = { trust: '投信買賣超', margin: '融資餘額', short: '融券＋借券賣出餘額', revenue: '月營收', eps: '季報 EPS' }
 
 export interface AdviceInput {
   account: PaperAccount
@@ -145,14 +150,31 @@ export async function adviseAccount({ account, strategy, policy, regime, today, 
         (s, last) => (staleChips[s] = last),
       )
     : undefined
-  const statuses = symbolStatus(strategy.template, strategy.params, data, held, chips, {
-    cadence: strategy.cadence,
-    decisionDay: strategy.decisionDay ?? weeklyDecisionDay,
-    today,
-  })
-  const items = assistantItems({ strategy, account, statuses, data, policy, regime, accounts, funds }).map((i) =>
-    staleChips[i.symbol] ? { ...i, basis: [...i.basis, `法人買賣超只到 ${staleChips[i.symbol]}：FinMind 暫時取不到新資料（額度用完或連線失敗）。籌碼訊號要最近每一天都有資料，所以這檔今天不判斷進出場；停損照常檢查。稍後再按一次就會補上`] } : i,
+  // Investment trust flows, margin and short balances, revenue, EPS.
+  const needs = dataNeedsOf(strategy.template, strategy.params)
+  const staleExtra: Record<string, string[]> = {}
+  const extra =
+    needs.length > 0 && deps.loadExtraData
+      ? await deps.loadExtraData(symbols, isoDaysAgo(today, 1), needs, due ?? today, (p) => onStep(`下載 ${formatSymbol(p.symbol)} 其他資料 ${p.done + 1}/${p.total}`), (s, kind, last) =>
+          (staleExtra[s] ??= []).push(`${EXTRA_LABELS[kind]}只到 ${last}`),
+        )
+      : undefined
+  const statuses = symbolStatus(
+    strategy.template,
+    strategy.params,
+    data,
+    held,
+    chips,
+    { cadence: strategy.cadence, decisionDay: strategy.decisionDay ?? weeklyDecisionDay, today },
+    extra,
   )
+  const items = assistantItems({ strategy, account, statuses, data, policy, regime, accounts, funds }).map((i) => {
+    const notes = [
+      ...(staleChips[i.symbol] ? [`法人買賣超只到 ${staleChips[i.symbol]}：FinMind 暫時取不到新資料（額度用完或連線失敗）。籌碼訊號要最近每一天都有資料，所以這檔今天不判斷進出場；停損照常檢查。稍後再按一次就會補上`] : []),
+      ...(staleExtra[i.symbol] ? [`${staleExtra[i.symbol].join('、')}：FinMind 暫時取不到新資料（額度用完或連線失敗），這次用已存的資料判斷；稍後再按一次就會補上`] : []),
+    ]
+    return notes.length > 0 ? { ...i, basis: [...i.basis, ...notes] } : i
+  })
   return withSnapshot(account, items, new Date().toISOString())
 }
 

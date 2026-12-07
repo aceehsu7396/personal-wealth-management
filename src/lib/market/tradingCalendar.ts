@@ -69,3 +69,21 @@ export function loadMarketCalendar(): Promise<void> {
   })
   return loading
 }
+
+// The trading day after `iso`.
+export function tradingDayAfter(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`)
+  do d.setUTCDate(d.getUTCDate() + 1)
+  while (!isTradingDay(d.toISOString().slice(0, 10)))
+  return d.toISOString().slice(0, 10)
+}
+
+// Monthly templates decide at the month's last trading day.
+export const isMonthEndTradingDay = (iso: string) => tradingDayAfter(iso).slice(0, 7) !== iso.slice(0, 7)
+
+// The last trading day of the month `iso` is in.
+export function lastTradingDayOfMonth(iso: string): string {
+  let d = iso
+  while (!isMonthEndTradingDay(d)) d = tradingDayAfter(d)
+  return d
+}

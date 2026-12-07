@@ -645,6 +645,12 @@ export const StrategyTemplateSchema = z.enum([
   'weekly_breakout',
   'weekly_rotation',
   'weekly_pullback',
+  'low_vol_rotation',
+  'monthly_trend',
+  'risk_parity',
+  'trust_flow',
+  'revenue_drift',
+  'earnings_drift',
   'discretionary',
 ])
 export type StrategyTemplate = z.infer<typeof StrategyTemplateSchema>

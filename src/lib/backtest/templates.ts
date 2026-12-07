@@ -43,7 +43,16 @@ export interface TemplateDefinition {
   backtestable: boolean
   // Needs daily institutional flows (Taiwan symbols only).
   chipData?: boolean
+  // Other data beyond prices (Taiwan symbols only; FinMind): investment
+  // trust flows, monthly revenue, quarterly EPS. The margin and short
+  // filters' data are needed only when switched on (dataNeedsOf).
+  needs?: ExtraKind[]
+  // Decides at the last trading day of each month (the rest any day).
+  monthly?: boolean
 }
+
+// Data beyond prices that a template or filter reads (engine ExtraSeries).
+export type ExtraKind = 'trust' | 'margin' | 'short' | 'revenue' | 'eps'
 
 const p = (key: string, label: string, def: number, min: number, max: number, step: number, help: ParamHelp): TemplateParam => ({
   key,
@@ -63,6 +72,25 @@ const atrStopHelp = (typical: string): ParamHelp => ({
   typical,
   pitfall: '設 0 等於不設停損，回測看起來可能更好（躲過被洗），但實單一次大跌就可能超過每筆風險上限；投資政策要求停損時不建議設 0。',
 })
+
+// Entry filters any single-symbol template can add (handbook 附錄 H §2.6):
+// skip a new entry while margin or short positions pile up. 0 = off.
+const FILTER_PARAMS: TemplateParam[] = [
+  p('marginRiseMax', '濾網：融資 20 日增幅上限 %（0 不用）', 0, 0, 200, 5, {
+    meaning: '進場訊號出現時，如果融資餘額比 20 個交易日前增加超過這個百分比，就不進場。散戶用槓桿追價時，股價容易被高估。',
+    higher: '上限越高越寬鬆，擋下的進場越少。',
+    lower: '上限越低擋得越多，可能錯過正常的上漲。',
+    typical: '0 表示不用；附錄 I 登記的驗證用 20%。',
+    pitfall: '只擋進場、不影響出場；資料缺漏時不擋。融資資料要向 FinMind 下載，會用到免費額度。',
+  }),
+  p('shortRiseMax', '濾網：放空 20 日增幅上限 %（0 不用）', 0, 0, 500, 5, {
+    meaning: '進場訊號出現時，如果「融券餘額＋借券賣出餘額」比 20 個交易日前增加超過這個百分比，就不進場。台股研究發現放空增加的股票之後表現較差。',
+    higher: '上限越高越寬鬆，擋下的進場越少。',
+    lower: '上限越低擋得越多；放空餘額基數小的股票，百分比容易跳動。',
+    typical: '0 表示不用；附錄 I 登記的驗證用 20%。',
+    pitfall: '只擋進場、不影響出場；資料缺漏時不擋。放空資料要向 FinMind 下載，會用到免費額度。',
+  }),
+]
 
 export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = {
   buy_hold: {
@@ -115,6 +143,7 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
         pitfall: '樣本期間太短（少於 5 年）時，長均線的交叉只有幾次，結果不具統計意義；交易次數少於 20 筆要特別保守。',
       }),
       p('atrStop', '停損：ATR 倍數（0 不設）', 3, 0, 10, 0.5, atrStopHelp('趨勢策略常用 2～4 倍；預設 3 倍，讓趨勢有空間波動。')),
+      ...FILTER_PARAMS,
     ],
     multiSymbol: false,
     backtestable: true,
@@ -141,6 +170,7 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
         pitfall: '出場天數若大於進場天數，等於很難出場、接近買進持有，失去控制回撤的目的。',
       }),
       p('atrStop', '停損：ATR 倍數（0 不設）', 2, 0, 10, 0.5, atrStopHelp('海龜交易法用 2 倍 ATR（2N）停損；預設 2 倍。')),
+      ...FILTER_PARAMS,
     ],
     multiSymbol: false,
     backtestable: true,
@@ -188,6 +218,7 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
         pitfall: '若多數交易都是「持有逾期」出場，代表進場訊號不夠準，不是天數的問題。',
       }),
       p('atrStop', '停損：ATR 倍數（0 不設）', 3, 0, 10, 0.5, atrStopHelp('均值回歸本來就在下跌中買進，停損要比趨勢策略寬，常用 3 倍以上；預設 3 倍。')),
+      ...FILTER_PARAMS,
     ],
     multiSymbol: false,
     backtestable: true,
@@ -206,12 +237,19 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
         typical: '學術研究最常見 12 個月（常排除最近 1 個月）；安東納奇的雙動能用 12 個月。3～12 個月都有文獻支持。',
         pitfall: '標的少（2～3 檔）時，不同期間的結果差異很大；用單一參數掃描確認 6～12 個月都不錯再採用。',
       }),
-      p('topK', '持有前 K 名', 1, 1, 5, 1, {
+      p('topK', '持有前 K 名', 1, 1, 20, 1, {
         meaning: '每月等權持有排名前 K 檔。',
         higher: 'K 越大越分散、波動越低，但報酬向平均靠攏。',
         lower: 'K = 1 最集中，報酬與回撤都最極端。',
         typical: '標的 2～4 檔時用 1；標的 5 檔以上可用 2～3。K 不可大於標的數。',
         pitfall: 'K 等於標的數時，就是等權持有全部，動能排序失去作用。',
+      }),
+      p('skipMonths', '略過最近幾個月', 0, 0, 3, 1, {
+        meaning: '計算動能時，不算最近幾個月的報酬。例如 12 個月、略過 1 個月，就是看「12 個月前到 1 個月前」的漲幅。',
+        higher: '略過越多，越能避開最近一個月的短期反轉，但資訊也越舊。',
+        lower: '設 0 表示算到最近一天，對最近的漲跌最敏感。',
+        typical: '個股動能研究（Jegadeesh 與 Titman）通常略過 1 個月；ETF 或資產輪動多半用 0。',
+        pitfall: '只對月動能有效；週動能輪動不用這個參數。',
       }),
       p('absoluteFilter', '絕對動能濾網（1 開／0 關）', 1, 0, 1, 1, {
         meaning: '開啟時，若排名第一的標的過去 N 個月報酬也是負的，就全部改持現金。',
@@ -246,6 +284,7 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
         pitfall: '條件疊越多，持有時間越短，很容易錯過多頭；每加一個條件都要重新看樣本外結果。',
       }),
       p('atrStop', '停損：ATR 倍數（0 不設）', 0, 0, 10, 0.5, atrStopHelp('預設 0：外資轉為賣超本身就是出場訊號；需要固定停損時常用 2～3 倍。')),
+      ...FILTER_PARAMS,
     ],
     multiSymbol: false,
     backtestable: true,
@@ -273,6 +312,7 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
         pitfall: '短期和長期太接近（例如 10／15）時，盤整期會頻繁交叉，成本吃掉報酬。',
       }),
       p('atrStop', '停損：ATR 倍數（0 不設）', 3, 0, 10, 0.5, atrStopHelp('週頻一週才判斷一次，停損是週中唯一的保護，常用 2.5～3 倍日 ATR；預設 3 倍。')),
+      ...FILTER_PARAMS,
     ],
     multiSymbol: false,
     backtestable: true,
@@ -299,6 +339,7 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
         pitfall: '出場週數大於進場週數時，很難出場，接近買進持有。',
       }),
       p('atrStop', '停損：ATR 倍數（0 不設）', 2, 0, 10, 0.5, atrStopHelp('海龜法用 2 倍 ATR；週頻持有較久，可放寬到 2.5～3 倍。預設 2 倍。')),
+      ...FILTER_PARAMS,
     ],
     multiSymbol: false,
     backtestable: true,
@@ -317,7 +358,7 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
         typical: '12 週（一季）是中短期動能常用的期間；26 週（半年）較穩定。4 週以下多半是雜訊。',
         pitfall: '每週調整的換手遠高於每月；一定要用實際券商折扣回測，並看成本敏感度。',
       }),
-      p('topK', '持有前 K 名', 1, 1, 5, 1, {
+      p('topK', '持有前 K 名', 1, 1, 20, 1, {
         meaning: '每週等權持有排名前 K 檔。',
         higher: 'K 越大越分散，報酬向平均靠攏。',
         lower: 'K = 1 最集中，報酬與回撤最極端。',
@@ -378,9 +419,138 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
         pitfall: '多數交易都是持有逾期出場，代表進場訊號不準，不是週數的問題。',
       }),
       p('atrStop', '停損：ATR 倍數（0 不設）', 2.5, 0, 10, 0.5, atrStopHelp('在回檔中買進，停損要給空間；預設 2.5 倍，與投資政策的保護停損一致。')),
+      ...FILTER_PARAMS,
     ],
     multiSymbol: false,
     backtestable: true,
+  },
+  low_vol_rotation: {
+    label: '低波動輪動',
+    origin: '低風險異常',
+    summary: '每月持有波動最低的 K 檔。波動小的股票常被低估，多頭時落後、跌勢時跌得少，符合先求少賠。',
+    entry: '每月最後一個交易日收盤，依過去 N 日日報酬的標準差由低到高排序，隔天開盤等權買進前 K 名',
+    exit: '下次調整時跌出前 K 名',
+    params: [
+      p('volDays', '波動計算期間（日）', 250, 20, 500, 10, {
+        meaning: '用過去幾個交易日的每日報酬算標準差，越小代表越穩。',
+        higher: '期間越長，排名越穩定、換手越少，但對最近的變化反應慢。',
+        lower: '期間越短，換手越多，容易被一兩次大漲大跌影響。',
+        typical: '研究常用 1 年（約 250 日）；附錄 I 登記的驗證用 250 日。',
+        pitfall: '新上市股票資料不足時不列入排名；低波動股常集中在金融、電信、食品，要留意產業集中。',
+      }),
+      p('topK', '持有前 K 名', 10, 1, 30, 1, {
+        meaning: '每月等權持有波動最低的 K 檔。',
+        higher: 'K 越大越分散，越接近大盤。',
+        lower: 'K 越小越集中，單一股票的影響越大。',
+        typical: '股票池 30 檔以上時用 10；附錄 I 登記的驗證用 10。',
+        pitfall: 'K 不能大於股票池的檔數；股票池太小時，排名沒有意義。',
+      }),
+    ],
+    multiSymbol: true,
+    backtestable: true,
+    monthly: true,
+  },
+  monthly_trend: {
+    label: '月線趨勢（多資產）',
+    origin: '法伯戰術資產配置',
+    summary: '每檔各自判斷：月底收盤在 N 個月均線之上才持有，否則改持現金。用在股票、債券、黃金等不同資產，各占相同金額。',
+    entry: '每月最後一個交易日收盤在 N 個月均線之上，隔天開盤買進',
+    exit: '每月最後一個交易日收盤跌破 N 個月均線，隔天開盤賣出',
+    params: [
+      p('months', '均線期間（月）', 10, 2, 24, 1, {
+        meaning: '用過去 N 個月（每月約 21 個交易日）的平均收盤價當趨勢線。',
+        higher: '期間越長，進出越少，但轉向越慢。',
+        lower: '期間越短，反應越快，但盤整時來回較多。',
+        typical: '法伯用 10 個月；附錄 I 登記的驗證用 10 個月。',
+        pitfall: '只在月底判斷，月中大跌不會出場；需要時另設停損。',
+      }),
+      ...FILTER_PARAMS,
+    ],
+    multiSymbol: false,
+    backtestable: true,
+    monthly: true,
+  },
+  risk_parity: {
+    label: '風險平價',
+    origin: '跨資產配置',
+    summary: '每月依各資產波動度的倒數決定權重：波動小的多放、波動大的少放，讓每個資產承擔差不多的風險。',
+    entry: '每月最後一個交易日收盤，依過去 N 日波動度的倒數算出目標權重，隔天開盤調整',
+    exit: '不出場，每月調整權重',
+    params: [
+      p('volDays', '波動計算期間（日）', 60, 20, 250, 10, {
+        meaning: '用過去幾個交易日的每日報酬算各資產的波動度。',
+        higher: '期間越長，權重越穩定、調整越少。',
+        lower: '期間越短，權重跟著最近的波動變化快，調整較多。',
+        typical: '常見 60 日（約 3 個月）；附錄 I 登記的驗證用 60 日。',
+        pitfall: '原始的風險平價會用槓桿把整體風險拉到和股票相當；本系統不用槓桿，所以報酬會比股票低。',
+      }),
+    ],
+    multiSymbol: true,
+    backtestable: true,
+    monthly: true,
+  },
+  trust_flow: {
+    label: '投信籌碼濾網',
+    origin: '籌碼面（投信）',
+    summary: '投信近 N 日累計買超才持有，轉為賣超就出場。研究發現投信的資訊優勢偏短期，所以天數比外資短。只支援台股。',
+    entry: '收盤時投信近 N 日累計淨買超 > 0，隔日開盤買進',
+    exit: '投信近 N 日累計轉為淨賣超（≤ 0），隔日開盤賣出；可另設 ATR 停損',
+    params: [
+      p('flowDays', '投信累計天數（日）', 10, 1, 60, 1, {
+        meaning: '把投信最近 N 個交易日的買賣超加總，大於 0 代表這段期間投信淨買進。',
+        higher: '天數越多，訊號越穩定、進出越少，但反應越慢。',
+        lower: '天數越少，反應越快，但投信每天的買賣很雜，進出頻繁，成本吃掉報酬。',
+        typical: '附錄 I 登記的驗證用 10 日（外資的一半）。',
+        pitfall: '投信在季底、年底有作帳行為，第 4 季大買的股票隔年第 1 季常表現較差。',
+      }),
+      p('atrStop', '停損：ATR 倍數（0 不設）', 0, 0, 10, 0.5, atrStopHelp('預設 0：投信轉為賣超本身就是出場訊號；需要固定停損時常用 2～3 倍。')),
+      ...FILTER_PARAMS,
+    ],
+    multiSymbol: false,
+    backtestable: true,
+    needs: ['trust'],
+  },
+  revenue_drift: {
+    label: '月營收驚喜',
+    origin: '月營收公布後漂移',
+    summary: '月營收公布後，如果最近 3 個月的年增率明顯優於過去一年，股價常會繼續反應一段時間。每次新月營收可以用時判斷。只支援台股。',
+    entry: '新月營收可用時（公布月 10 日之後），最近 3 個月年增率平均 > 0，而且比之前 12 個月的平均高 X 個百分點以上，隔日開盤買進',
+    exit: '下一次月營收可用時條件不再成立，隔日開盤賣出；可另設 ATR 停損',
+    params: [
+      p('surprisePct', '驚喜門檻（百分點）', 10, 0, 50, 1, {
+        meaning: '最近 3 個月年增率平均，要比之前 12 個月的平均高幾個百分點，才算「明顯優於過去」。',
+        higher: '門檻越高，只買成長明顯加速的，次數少但較有力。',
+        lower: '門檻越低，進場越多，越接近一般的成長股。',
+        typical: '附錄 I 登記的驗證用 10 個百分點。',
+        pitfall: '季節性強的產業（年底旺季）年增率會跳動；一次性大單也會造成假驚喜。',
+      }),
+      p('atrStop', '停損：ATR 倍數（0 不設）', 0, 0, 10, 0.5, atrStopHelp('預設 0：下一次月營收不再成立就出場；需要固定停損時常用 2～3 倍。')),
+      ...FILTER_PARAMS,
+    ],
+    multiSymbol: false,
+    backtestable: true,
+    needs: ['revenue'],
+  },
+  earnings_drift: {
+    label: '盈餘驚喜',
+    origin: '盈餘公布後漂移',
+    summary: '季報的每股盈餘明顯優於去年同季時，股價常會繼續反應到下一季。每季財報可以用時判斷。只支援台股。',
+    entry: '季報可用時（公布期限之後），本季 EPS > 0，而且「本季減去年同季」除以前 8 季這項差額的標準差 ≥ 門檻，隔日開盤買進',
+    exit: '下一季財報可用時條件不再成立，隔日開盤賣出；可另設 ATR 停損',
+    params: [
+      p('sueMin', '盈餘驚喜門檻（標準差）', 1, 0, 3, 0.5, {
+        meaning: '本季 EPS 比去年同季多出多少，用過去 8 季的變動幅度來衡量；1 代表比平常的變動大一個標準差。',
+        higher: '門檻越高，只買驚喜很大的，次數少。',
+        lower: '門檻越低，進場越多，訊號越弱。',
+        typical: '盈餘漂移研究常用 1 個標準差分組；附錄 I 登記的驗證用 1。',
+        pitfall: '一次性收益（處分資產）也會造成驚喜；台股研究顯示這個效應近年可能在減弱。',
+      }),
+      p('atrStop', '停損：ATR 倍數（0 不設）', 0, 0, 10, 0.5, atrStopHelp('預設 0：下一季不再成立就出場；需要固定停損時常用 2～3 倍。')),
+      ...FILTER_PARAMS,
+    ],
+    multiSymbol: false,
+    backtestable: true,
+    needs: ['eps'],
   },
   discretionary: {
     label: '自訂（文字規則）',
@@ -432,6 +602,15 @@ export const BACKTEST_SETTING_HELP: Record<'period' | 'capital' | 'fees' | 'sizi
     howToChoose: '常用 20～30%。期間 10 年時，30% 約是最後 3 年。',
     pitfall: '看過樣本外結果再回去改參數，樣本外就變成樣本內，驗證失效。設 0 時無法通過行動路線 4.2。',
   },
+}
+
+// The extra data a card needs: its template's, and the filters it uses.
+export function dataNeedsOf(template: StrategyTemplate, params: Record<string, number>): ExtraKind[] {
+  const p = resolveParams(template, params)
+  const out = new Set<ExtraKind>(STRATEGY_TEMPLATES[template].needs ?? [])
+  if (p.marginRiseMax > 0) out.add('margin')
+  if (p.shortRiseMax > 0) out.add('short')
+  return [...out]
 }
 
 export function defaultParams(template: StrategyTemplate): Record<string, number> {

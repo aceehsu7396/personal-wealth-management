@@ -2,6 +2,7 @@ import type { Bar } from '../market/priceHistory'
 import type { BacktestStats, Cadence, StrategyTemplate } from '../storage/schema'
 import { atr, priorHigh, priorLow, rsi, rsiPrice, rsiState, sma } from './indicators'
 import { parseSymbol, resolveParams, STRATEGY_TEMPLATES } from './templates'
+import { isMonthEndTradingDay, lastTradingDayOfMonth } from '../market/tradingCalendar'
 import { cadenceOf, DEFAULT_DECISION_DAY, decisionDateOf, isWeeklyTemplate, WEEKDAY_LABELS, weeklyBars, type WeeklySeries } from './weekly'
 
 // ---------------------------------------------------------------------------
@@ -49,6 +50,16 @@ export interface BacktestInput {
   // Weekly: entries and exits only at the decision day's close (weekly.ts).
   cadence?: Cadence
   decisionDay?: number
+  // Other data per symbol: investment trust flows, margin and short
+  // balances, monthly revenue, quarterly EPS (templates' `needs`, filters).
+  extra?: Record<string, ExtraSeries>
+  // Validation only (handbook 附錄 I): at most `slots` names, each bought
+  // with 1/slots of equity; new entries only while `eligible` (the
+  // point-in-time list); when signals outnumber free slots, the lower
+  // `priority` goes first.
+  slots?: number
+  eligible?: (symbol: string, date: string) => boolean
+  priority?: (symbol: string, date: string) => number
 }
 
 // When a live check decides (paper trading): the cadence, and today, to
@@ -61,6 +72,37 @@ export interface DecisionTiming {
 
 // date → foreign net shares bought that day.
 export type ChipSeries = Record<string, number>
+
+// A month's revenue and the first date it may be used: after the 10th of
+// the month it is announced in (handbook 附錄 F §3).
+export interface MonthlyRevenue {
+  // YYYY-MM, the month the revenue is for.
+  month: string
+  revenue: number
+  availableOn: string
+}
+
+// A quarter's EPS (that quarter alone) and the first date it may be used:
+// the day after the statement deadline.
+export interface QuarterEps {
+  // The quarter's last day, YYYY-MM-DD.
+  quarter: string
+  eps: number
+  availableOn: string
+}
+
+// Data beyond prices for one symbol. Balances are in lots or shares, as
+// long as each series uses one unit throughout.
+export interface ExtraSeries {
+  // date → investment trust net shares bought.
+  trust?: ChipSeries
+  // date → margin purchase balance.
+  margin?: ChipSeries
+  // date → short sale balance plus securities-borrowing short balance.
+  short?: ChipSeries
+  revenue?: MonthlyRevenue[]
+  eps?: QuarterEps[]
+}
 
 export type ExitReason = 'signal' | 'stop' | 'rotation' | 'end'
 
@@ -146,7 +188,116 @@ function rollingFlow(bars: Bar[], chips: ChipSeries | undefined, days: number): 
   return out
 }
 
-function prepare(template: StrategyTemplate, params: Record<string, number>, bars: Bar[], chips?: ChipSeries, timing?: DecisionTiming): SymbolData {
+// Standard deviation of daily returns over the last `days` returns, in
+// percent per day; NaN before then.
+function rollingVol(closes: number[], days: number): number[] {
+  const out = new Array<number>(closes.length).fill(NaN)
+  for (let i = days; i < closes.length; i++) {
+    const rets: number[] = []
+    for (let k = i - days + 1; k <= i; k++) rets.push(closes[k] / closes[k - 1] - 1)
+    const mean = rets.reduce((a, b) => a + b, 0) / rets.length
+    out[i] = Math.sqrt(rets.reduce((a, r) => a + (r - mean) ** 2, 0) / (rets.length - 1)) * 100
+  }
+  return out
+}
+
+// How much a balance rose over `days` sessions, in percent; NaN when
+// either day has no data or the base is zero.
+function riseOver(bars: Bar[], series: ChipSeries | undefined, days: number): number[] {
+  return bars.map((b, i) => {
+    if (!series || i < days) return NaN
+    const now = series[b.date]
+    const before = series[bars[i - days].date]
+    return now !== undefined && before !== undefined && before > 0 ? (now / before - 1) * 100 : NaN
+  })
+}
+
+const monthIndex = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7)) - 1
+const quarterIndex = (q: string) => Number(q.slice(0, 4)) * 4 + Math.floor((Number(q.slice(5, 7)) - 1) / 3)
+
+// On each bar, from the newest revenue month usable then: the average
+// year-on-year growth of the last 3 months, how far it is above the 12
+// months before them (percentage points), and whether a new month became
+// usable on this bar. Needs 27 months of revenue (15 months of growth).
+function revenueIndicators(bars: Bar[], rows: MonthlyRevenue[] | undefined) {
+  const n = bars.length
+  const out = { yoy3: new Array<number>(n).fill(NaN), surprise: new Array<number>(n).fill(NaN), event: new Array<number>(n).fill(0), month: new Array<number>(n).fill(NaN) }
+  if (!rows?.length) return out
+  const byMonth = new Map(rows.filter((r) => r.revenue > 0).map((r) => [monthIndex(r.month), r.revenue]))
+  const yoy = (m: number) => {
+    const now = byMonth.get(m)
+    const before = byMonth.get(m - 12)
+    return now !== undefined && before ? (now / before - 1) * 100 : NaN
+  }
+  const avg = (ms: number[]) => ms.map(yoy).reduce((a, b) => a + b, 0) / ms.length
+  const sorted = [...rows].sort((a, b) => a.availableOn.localeCompare(b.availableOn) || a.month.localeCompare(b.month))
+  let k = -1
+  let latest = -Infinity
+  for (let i = 0; i < n; i++) {
+    const before = latest
+    while (k + 1 < sorted.length && sorted[k + 1].availableOn <= bars[i].date) latest = Math.max(latest, monthIndex(sorted[++k].month))
+    if (latest === -Infinity) continue
+    out.month[i] = latest
+    out.event[i] = i > 0 && latest !== before ? 1 : 0
+    const recent = avg([latest, latest - 1, latest - 2])
+    out.yoy3[i] = recent
+    out.surprise[i] = recent - avg(Array.from({ length: 12 }, (_, j) => latest - 3 - j))
+  }
+  return out
+}
+
+// On each bar, from the newest quarter usable then: its EPS, the
+// standardized surprise ((EPS − same quarter last year) ÷ the standard
+// deviation of the 8 such differences before it), and whether a new
+// quarter became usable on this bar.
+function epsIndicators(bars: Bar[], rows: QuarterEps[] | undefined) {
+  const n = bars.length
+  const out = { sue: new Array<number>(n).fill(NaN), eps: new Array<number>(n).fill(NaN), event: new Array<number>(n).fill(0), quarter: new Array<number>(n).fill(NaN) }
+  if (!rows?.length) return out
+  const byQuarter = new Map(rows.map((r) => [quarterIndex(r.quarter), r.eps]))
+  const diff = (q: number) => {
+    const now = byQuarter.get(q)
+    const before = byQuarter.get(q - 4)
+    return now !== undefined && before !== undefined ? now - before : NaN
+  }
+  const sorted = [...rows].sort((a, b) => a.availableOn.localeCompare(b.availableOn) || a.quarter.localeCompare(b.quarter))
+  let k = -1
+  let latest = -Infinity
+  for (let i = 0; i < n; i++) {
+    const before = latest
+    while (k + 1 < sorted.length && sorted[k + 1].availableOn <= bars[i].date) latest = Math.max(latest, quarterIndex(sorted[++k].quarter))
+    if (latest === -Infinity) continue
+    out.quarter[i] = latest
+    out.event[i] = i > 0 && latest !== before ? 1 : 0
+    out.eps[i] = byQuarter.get(latest) ?? NaN
+    const past = Array.from({ length: 8 }, (_, j) => diff(latest - 1 - j))
+    const mean = past.reduce((a, b) => a + b, 0) / past.length
+    const sd = Math.sqrt(past.reduce((a, x) => a + (x - mean) ** 2, 0) / (past.length - 1))
+    out.sue[i] = sd > 0 ? diff(latest) / sd : NaN
+  }
+  return out
+}
+
+// Monthly templates decide on each month's last trading day. In a
+// backtest the next bar settles it; a live reading's latest bar asks the
+// trading calendar.
+function monthEnds(bars: Bar[], today?: string): number[] {
+  return bars.map((b, i) => {
+    if (i < bars.length - 1) return bars[i + 1].date.slice(0, 7) !== b.date.slice(0, 7) ? 1 : 0
+    return today && isMonthEndTradingDay(b.date) ? 1 : 0
+  })
+}
+
+// Why an entry filter stops a new position now, or null.
+export function filterBlock(params: Record<string, number>, ind: Record<string, number[]>, i: number): string | null {
+  const m = ind.marginRise?.[i]
+  const s = ind.shortRise?.[i]
+  if (params.marginRiseMax > 0 && m !== undefined && m > params.marginRiseMax) return `融資 20 日增加 ${m.toFixed(0)}%，超過濾網上限 ${params.marginRiseMax}%`
+  if (params.shortRiseMax > 0 && s !== undefined && s > params.shortRiseMax) return `融券＋借券賣出 20 日增加 ${s.toFixed(0)}%，超過濾網上限 ${params.shortRiseMax}%`
+  return null
+}
+
+function prepare(template: StrategyTemplate, params: Record<string, number>, bars: Bar[], chips?: ChipSeries, timing?: DecisionTiming, extra?: ExtraSeries): SymbolData {
   const closes = bars.map((b) => b.close)
   const ind: Record<string, number[]> = {}
   const wk = cadenceOf(template, timing?.cadence) === 'weekly' ? weeklyBars(bars, timing?.decisionDay ?? DEFAULT_DECISION_DAY, timing?.today) : undefined
@@ -172,7 +323,22 @@ function prepare(template: StrategyTemplate, params: Record<string, number>, bar
   } else if (template === 'chip_flow') {
     ind.flow = rollingFlow(bars, chips, params.flowDays)
     if (params.trendDays > 0) ind.trend = sma(closes, params.trendDays)
+  } else if (template === 'trust_flow') {
+    ind.flow = rollingFlow(bars, extra?.trust, params.flowDays)
+  } else if (template === 'monthly_trend') {
+    ind.trend = sma(closes, params.months * TRADING_DAYS_PER_MONTH)
+  } else if (template === 'low_vol_rotation' || template === 'risk_parity') {
+    ind.vol = rollingVol(closes, params.volDays)
+  } else if (template === 'revenue_drift') {
+    const r = revenueIndicators(bars, extra?.revenue)
+    Object.assign(ind, { yoy3: r.yoy3, surprise: r.surprise, event: r.event, month: r.month })
+  } else if (template === 'earnings_drift') {
+    const e = epsIndicators(bars, extra?.eps)
+    Object.assign(ind, { sue: e.sue, eps: e.eps, event: e.event, quarter: e.quarter })
   }
+  if (STRATEGY_TEMPLATES[template].monthly) ind.monthEnd = monthEnds(bars, timing?.today)
+  if (params.marginRiseMax > 0) ind.marginRise = riseOver(bars, extra?.margin, 20)
+  if (params.shortRiseMax > 0) ind.shortRise = riseOver(bars, extra?.short, 20)
   let prevDecision: number[] | undefined
   if (wk) {
     prevDecision = []
@@ -214,6 +380,7 @@ function weeksHeld(d: SymbolData, i: number, pos: Position): number {
 }
 
 // Entry/exit rules evaluated at the close of bar i.
+// The template's order, then the entry filters (a new position only).
 function signal(
   template: StrategyTemplate,
   params: Record<string, number>,
@@ -222,7 +389,14 @@ function signal(
   pos: Position | undefined,
   // Live readings ask what the rules say now, decision day or not.
   anyDay = false,
+  filters = true,
 ): Pending | null {
+  const order = templateSignal(template, params, d, i, pos, anyDay)
+  if (filters && order?.side === 'buy' && filterBlock(params, d.ind, i)) return null
+  return order
+}
+
+function templateSignal(template: StrategyTemplate, params: Record<string, number>, d: SymbolData, i: number, pos: Position | undefined, anyDay: boolean): Pending | null {
   const { ind, closes } = d
   if (d.wk && !anyDay && !d.wk.decision[i]) return null
   if (isWeeklyTemplate(template)) return weeklySignal(template, params, d, i, pos)
@@ -250,6 +424,27 @@ function signal(
     const hold = flow > 0 && trendOk
     if (!pos && hold) return { side: 'buy', reason: 'signal', atrAtSignal: d.atr[i] }
     if (pos && !hold) return { side: 'sell', reason: 'signal' }
+  } else if (template === 'trust_flow') {
+    const flow = ind.flow[i]
+    if (Number.isNaN(flow)) return null
+    if (!pos && flow > 0) return { side: 'buy', reason: 'signal', atrAtSignal: d.atr[i] }
+    if (pos && flow <= 0) return { side: 'sell', reason: 'signal' }
+  } else if (template === 'monthly_trend') {
+    if (!anyDay && !ind.monthEnd[i]) return null
+    const t = ind.trend[i]
+    if (Number.isNaN(t)) return null
+    const hold = closes[i] > t
+    if (!pos && hold) return { side: 'buy', reason: 'signal', atrAtSignal: d.atr[i] }
+    if (pos && !hold) return { side: 'sell', reason: 'signal' }
+  } else if (template === 'revenue_drift' || template === 'earnings_drift') {
+    // Decided when new data becomes usable; held until the next.
+    if (!anyDay && !ind.event[i]) return null
+    const hold =
+      template === 'revenue_drift' ? ind.yoy3[i] > 0 && ind.surprise[i] >= params.surprisePct : ind.eps[i] > 0 && ind.sue[i] >= params.sueMin
+    const known = template === 'revenue_drift' ? !Number.isNaN(ind.surprise[i]) : !Number.isNaN(ind.sue[i])
+    if (!known) return null
+    if (!pos && hold) return { side: 'buy', reason: 'signal', atrAtSignal: d.atr[i] }
+    if (pos && !hold) return { side: 'sell', reason: 'signal' }
   }
   return null
 }
@@ -263,7 +458,7 @@ export function runBacktest(input: BacktestInput): BacktestResult {
   const params = resolveParams(template, input.params)
   const symbols = Object.keys(input.data).filter((s) => input.data[s].length > 0)
   const timing: DecisionTiming = { cadence: input.cadence, decisionDay: input.decisionDay }
-  const data = Object.fromEntries(symbols.map((s) => [s, prepare(template, params, input.data[s], input.chips?.[s], timing)]))
+  const data = Object.fromEntries(symbols.map((s) => [s, prepare(template, params, input.data[s], input.chips?.[s], timing, input.extra?.[s])]))
   const weekly = cadenceOf(template, input.cadence) === 'weekly'
   const day = input.decisionDay ?? DEFAULT_DECISION_DAY
   // Rotations rebalance at the end of each month, or of each week.
@@ -281,6 +476,8 @@ export function runBacktest(input: BacktestInput): BacktestResult {
   const lastClose = new Map<string, number>()
   let pending = new Map<string, Pending>()
   let rotationTarget: string[] | null = null
+  // Risk parity: tomorrow's target weights.
+  let weightTarget: Map<string, number> | null = null
   const atrStop = params.atrStop ?? 0
 
   const fee = (symbol: string, value: number) =>
@@ -344,6 +541,31 @@ export function runBacktest(input: BacktestInput): BacktestResult {
     })
   }
 
+  // Part of a position (risk parity's rebalancing); the sold part is a
+  // closed trade of its own.
+  const sellShares = (symbol: string, shares: number, price: number, date: string, reason: ExitReason) => {
+    const p = positions.get(symbol)
+    if (!p || shares <= 0) return
+    if (shares >= p.shares) return sell(symbol, price, date, reason)
+    const value = shares * price
+    const proceeds = value - sellCosts(symbol, value)
+    const cost = (p.cost * shares) / p.shares
+    cash += proceeds
+    positions.set(symbol, { ...p, shares: p.shares - shares, cost: p.cost - cost })
+    result.trades.push({
+      symbol,
+      entryDate: p.entryDate,
+      entryPrice: p.entryPrice,
+      exitDate: date,
+      exitPrice: price,
+      shares,
+      pnl: proceeds - cost,
+      returnPct: proceeds / cost - 1,
+      rMultiple: null,
+      exitReason: reason,
+    })
+  }
+
   // Buy-and-hold and DCA know their first trade in advance: day one's open.
   if (template === 'buy_hold') for (const s of symbols) pending.set(s, { side: 'buy', reason: 'signal' })
 
@@ -372,6 +594,20 @@ export function runBacktest(input: BacktestInput): BacktestResult {
       }
       rotationTarget = null
     }
+    if (weightTarget) {
+      // Sells first, then buys, at today's open toward the target weights.
+      const equity = equityNow()
+      const plan = symbols.flatMap((s) => {
+        const i = data[s].at.get(date)
+        if (i === undefined) return []
+        const price = data[s].bars[i].open
+        const want = Math.floor((equity * (weightTarget!.get(s) ?? 0)) / (price * (1 + costs.feeRate(s))))
+        return [{ s, i, price, want, have: positions.get(s)?.shares ?? 0 }]
+      })
+      for (const x of plan) if (x.want < x.have) sellShares(x.s, x.have - x.want, x.price, date, 'rotation')
+      for (const x of plan) if (x.want > x.have) buy(x.s, x.price, (x.want - x.have) * x.price * (1 + costs.feeRate(x.s)) * 1.000001 + costs.minFee(x.s), date, x.i)
+      weightTarget = null
+    }
     const due = [...pending.entries()].filter(([s]) => data[s].at.has(date))
     for (const [s, order] of due) {
       if (order.side === 'sell') sell(s, data[s].bars[data[s].at.get(date)!].open, date, order.reason)
@@ -379,9 +615,12 @@ export function runBacktest(input: BacktestInput): BacktestResult {
     // Buy-and-hold and DCA spread today's cash over the symbols; signal
     // strategies give each symbol an equal slot of current equity.
     const buys = due.filter(([, o]) => o.side === 'buy')
+    if (input.priority) buys.sort(([a], [b]) => input.priority!(a, date) - input.priority!(b, date))
     const passive = isDca || template === 'buy_hold'
-    const slot = passive ? cash / Math.max(buys.length, 1) : equityNow() / symbols.length
+    const slot = passive ? cash / Math.max(buys.length, 1) : equityNow() / (input.slots ?? symbols.length)
     for (const [s, order] of buys) {
+      // With slots, a name is bought only into a free slot it can fill.
+      if (input.slots && (positions.size >= input.slots || cash < slot * 0.95)) continue
       const i = data[s].at.get(date)!
       buy(s, data[s].bars[i].open, Math.min(slot, cash), date, i, order.atrAtSignal)
     }
@@ -408,14 +647,21 @@ export function runBacktest(input: BacktestInput): BacktestResult {
     result.index.push(index)
     result.invested.push(positions.size > 0)
 
-    if (template === 'momentum_rotation' || template === 'weekly_rotation') {
+    const eligibleNow = input.eligible ? (s: string) => input.eligible!(s, date) : undefined
+    if (template === 'momentum_rotation' || template === 'weekly_rotation' || template === 'low_vol_rotation') {
       const next = dates[t + 1]
-      if (next && periodOf(next) !== periodOf(date)) rotationTarget = rankMomentum(params, data, date)
+      if (next && periodOf(next) !== periodOf(date)) {
+        rotationTarget = template === 'low_vol_rotation' ? rankLowVol(params, data, date, eligibleNow) : rankMomentum(params, data, date, eligibleNow)
+      }
+    } else if (template === 'risk_parity') {
+      const next = dates[t + 1]
+      if (next && monthOf(next) !== monthOf(date)) weightTarget = riskParityWeights(data, date)
     } else if (!isDca && template !== 'buy_hold') {
       for (const s of symbols) {
         const i = data[s].at.get(date)
         if (i === undefined) continue
         const order = signal(template, params, data[s], i, positions.get(s))
+        if (order?.side === 'buy' && eligibleNow && !eligibleNow(s)) continue
         if (order) pending.set(s, order)
       }
     }
@@ -432,9 +678,11 @@ const TRADING_DAYS_PER_MONTH = 21
 // Momentum rotation: top K by N-month (or N-week) return; with the
 // absolute filter on, only positive momentum qualifies (otherwise stay in
 // cash). The weekly template measures from the close N weeks back.
-function rankMomentum(params: Record<string, number>, data: Record<string, SymbolData>, date: string): string[] {
+function rankMomentum(params: Record<string, number>, data: Record<string, SymbolData>, date: string, eligible?: (symbol: string) => boolean): string[] {
   const lookback = params.lookbackMonths * TRADING_DAYS_PER_MONTH
+  const skip = (params.skipMonths ?? 0) * TRADING_DAYS_PER_MONTH
   const scored = Object.entries(data)
+    .filter(([s]) => !eligible || eligible(s))
     .map(([s, d]) => {
       const i = d.at.get(date)
       if (i === undefined) return null
@@ -443,12 +691,36 @@ function rankMomentum(params: Record<string, number>, data: Record<string, Symbo
         return base ? { s, ret: d.closes[i] / base.close - 1 } : null
       }
       if (i < lookback) return null
-      return { s, ret: d.closes[i] / d.closes[i - lookback] - 1 }
+      return { s, ret: d.closes[i - skip] / d.closes[i - lookback] - 1 }
     })
     .filter((x): x is { s: string; ret: number } => x !== null)
     .filter((x) => !params.absoluteFilter || x.ret > 0)
     .sort((a, b) => b.ret - a.ret)
   return scored.slice(0, Math.max(1, params.topK)).map((x) => x.s)
+}
+
+// Low-volatility rotation: the K names with the lowest volatility.
+function rankLowVol(params: Record<string, number>, data: Record<string, SymbolData>, date: string, eligible?: (symbol: string) => boolean): string[] {
+  return volatilities(data, date)
+    .filter(({ s }) => !eligible || eligible(s))
+    .sort((a, b) => a.vol - b.vol || a.s.localeCompare(b.s))
+    .slice(0, Math.max(1, params.topK))
+    .map((x) => x.s)
+}
+
+function volatilities(data: Record<string, SymbolData>, date: string): { s: string; vol: number }[] {
+  return Object.entries(data).flatMap(([s, d]) => {
+    const i = d.at.get(date)
+    const vol = i === undefined ? NaN : d.ind.vol[i]
+    return Number.isFinite(vol) && vol > 0 ? [{ s, vol }] : []
+  })
+}
+
+// Risk parity: weights in inverse proportion to volatility.
+function riskParityWeights(data: Record<string, SymbolData>, date: string): Map<string, number> {
+  const vols = volatilities(data, date)
+  const total = vols.reduce((a, x) => a + 1 / x.vol, 0)
+  return new Map(vols.map((x) => [x.s, 1 / x.vol / total]))
 }
 
 // ---------------------------------------------------------------------------
@@ -833,22 +1105,36 @@ export function symbolStatus(
   held: Record<string, { shares: number; openedAt: string }>,
   chips?: Record<string, ChipSeries>,
   timing?: DecisionTiming,
+  extra?: Record<string, ExtraSeries>,
 ): SymbolStatus[] {
   const params = resolveParams(template, rawParams)
   const symbols = Object.keys(data)
-  const prepared = Object.fromEntries(symbols.filter((s) => data[s].length > 0).map((s) => [s, prepare(template, params, data[s], chips?.[s], timing)]))
+  const prepared = Object.fromEntries(symbols.filter((s) => data[s].length > 0).map((s) => [s, prepare(template, params, data[s], chips?.[s], timing, extra?.[s])]))
   const latest = Object.values(prepared).map((d) => d.bars[d.bars.length - 1].date).sort().pop()
-  const rotation = template === 'momentum_rotation' || template === 'weekly_rotation'
+  const lowVol = template === 'low_vol_rotation'
+  const rotation = template === 'momentum_rotation' || template === 'weekly_rotation' || lowVol
   // The full ranking (absolute filter kept), for rotation's places.
-  const ranking = rotation && latest ? rankMomentum({ ...params, topK: symbols.length }, prepared, latest) : []
+  const ranking = rotation && latest ? (lowVol ? rankLowVol({ ...params, topK: symbols.length }, prepared, latest) : rankMomentum({ ...params, topK: symbols.length }, prepared, latest)) : []
+  const weights = template === 'risk_parity' && latest ? riskParityWeights(prepared, latest) : new Map<string, number>()
   const day = timing?.decisionDay ?? DEFAULT_DECISION_DAY
 
   // Weekly, before the decision day: say where things stand, but entries
   // and exits wait for the decision day's close.
   return symbols.map((s): SymbolStatus => {
-    const read = readStatus(s)
+    const read = blockedByFilter(s, readStatus(s))
     const levels = read.state === 'no_data' ? undefined : levelsFor(s)
     const st = levels ? { ...read, levels } : read
+    const monthly = STRATEGY_TEMPLATES[template].monthly
+    const d = prepared[s]
+    // Monthly templates, before the month's last trading day: where things
+    // stand, but entries and exits wait for it.
+    if (monthly && d && st.state !== 'no_data' && !d.ind.monthEnd[d.bars.length - 1]) {
+      const decidesOn = lastTradingDayOfMonth(st.date)
+      const when = `月底（${decidesOn.slice(5).replace('-', '/')}）收盤`
+      if (st.state === 'enter') return { ...st, state: 'wait', decidesOn, reading: `${st.reading.replace(/，(進場|買進)$/, '')}；每月只在月底判斷：${when}仍成立才進場` }
+      if (st.state === 'exit') return { ...st, state: 'hold', decidesOn, reading: `${st.reading.replace(/，(出場|賣出)$/, '')}；每月只在月底判斷：${when}仍成立才出場，停損照常` }
+      return { ...st, decidesOn }
+    }
     const wk = prepared[s]?.wk
     if (!wk || wk.decision[wk.decision.length - 1]) return st
     const decidesOn = decisionDateOf(st.date, day)
@@ -857,6 +1143,14 @@ export function symbolStatus(
     if (st.state === 'exit') return { ...st, state: 'hold', decidesOn, reading: `${st.reading.replace(/，(出場|賣出)$/, '')}；週頻：${when}仍成立才出場，停損照常` }
     return { ...st, decidesOn }
   })
+
+  // An entry the filters stop: say so, and wait.
+  function blockedByFilter(s: string, st: SymbolStatus): SymbolStatus {
+    const d = prepared[s]
+    if (st.state !== 'enter' || !d) return st
+    const why = filterBlock(params, d.ind, d.bars.length - 1)
+    return why ? { ...st, state: 'wait', reading: `${st.reading.replace(/，(進場|買進)$/, '')}；但${why}，暫不進場` } : st
+  }
 
   // What the next deciding close must do (handbook 10 §7). Weekly
   // templates: this week's close while the week is open, else next week's.
@@ -877,7 +1171,23 @@ export function symbolStatus(
     if (template === 'buy_hold') return { entry: { note: '買進持有：沒有價格條件，尚未持有就買進' }, exit: { note: '不賣出' } }
     if (template === 'dca') return { entry: { note: '每月定期定額，不看價格' }, exit: { note: '不賣出' } }
     if (template === 'discretionary') return { entry: { note: '文字規則：請依策略卡自行判斷' }, exit: { note: '文字規則：請依策略卡自行判斷' } }
+    if (lowVol) return { entry: { note: `月底波動排名進入最低的前 ${p.topK} 名，沒有價格門檻` }, exit: { note: `月底跌出前 ${p.topK} 名` } }
     if (rotation) return { entry: { note: `動能排名進入前 ${p.topK} 名，沒有價格門檻` }, exit: { note: `跌出前 ${p.topK} 名` } }
+    if (template === 'risk_parity') return { entry: { note: `月底依 ${p.volDays} 日波動的倒數調整權重，沒有價格門檻` }, exit: { note: '不出場，只調整權重' } }
+    if (template === 'monthly_trend') {
+      const line = r(aboveAverage(d.closes, p.months * TRADING_DAYS_PER_MONTH))
+      return { entry: { above: line, note: '月底收盤' }, exit: { below: line, note: '月底收盤' } }
+    }
+    if (template === 'trust_flow') return { entry: { note: `投信 ${p.flowDays} 日累計買超` }, exit: { note: `投信 ${p.flowDays} 日轉賣超` } }
+    if (template === 'revenue_drift') {
+      return {
+        entry: { note: `下次月營收可用時：近 3 個月年增率 > 0，且比之前 12 個月平均高 ${p.surprisePct} 個百分點以上` },
+        exit: { note: '下次月營收可用時條件不再成立' },
+      }
+    }
+    if (template === 'earnings_drift') {
+      return { entry: { note: `下一季財報可用時：EPS > 0，且盈餘驚喜 ≥ ${p.sueMin} 個標準差` }, exit: { note: '下一季財報可用時條件不再成立' } }
+    }
 
     if (template === 'donchian' || template === 'weekly_breakout') {
       const src = template === 'donchian' ? d.bars : wBars
@@ -947,18 +1257,26 @@ export function symbolStatus(
     if (template === 'buy_hold') return h ? at('hold', '買進持有：不賣') : at('enter', '買進持有：尚未持有，買進')
     if (template === 'dca') return at('enter', `每月定期定額 ${params.monthlyAmount.toLocaleString()} 元（本月已買就略過）`)
     if (template === 'discretionary') return at('no_data', '自訂文字規則：系統無法自動判斷，請依策略卡規則自行檢查')
+    if (template === 'risk_parity') {
+      const w = weights.get(s)
+      const v = ind.vol[i]
+      if (w === undefined || !Number.isFinite(v)) return at('no_data', `資料不足 ${params.volDays} 個交易日，算不出波動度`)
+      const reading = `目標權重 ${(w * 100).toFixed(1)}%（${params.volDays} 日波動每日 ${v.toFixed(2)}%）`
+      return h ? at('hold', `${reading}，續抱並在月底調整`) : at('enter', `${reading}，買進`)
+    }
     if (rotation) {
       const place = ranking.indexOf(s)
       const inTop = place >= 0 && place < params.topK
       const period = template === 'weekly_rotation' ? `${params.lookbackWeeks} 週` : `${params.lookbackMonths} 個月`
-      const rank = place >= 0 ? `${period}動能排名第 ${place + 1} 名（取前 ${params.topK} 名）` : params.absoluteFilter ? '動能為負或資料不足，不列入排名' : '資料不足，不列入排名'
+      const what = lowVol ? `${params.volDays} 日波動 ${Number.isFinite(ind.vol[i]) ? `每日 ${ind.vol[i].toFixed(2)}%，` : ''}由低到高` : `${period}動能`
+      const rank = place >= 0 ? `${what}排名第 ${place + 1} 名（取前 ${params.topK} 名）` : !lowVol && params.absoluteFilter ? '動能為負或資料不足，不列入排名' : '資料不足，不列入排名'
       if (h) return inTop ? at('hold', `${rank}，續抱`) : at('exit', `${rank}，跌出前段班，賣出`)
       return inTop ? at('enter', `${rank}，買進`) : at('wait', rank)
     }
 
     const entryBar = h ? Math.max(d.bars.findIndex((b) => b.date >= h.openedAt), 0) : 0
     const pos = h ? { shares: h.shares, entryPrice: 0, entryDate: h.openedAt, entryBar, stop: null, cost: 0 } : undefined
-    const order = signal(template, params, d, i, pos, true)
+    const order = signal(template, params, d, i, pos, true, false)
     const enter = !h && order?.side === 'buy'
     const exit = !!h && order?.side === 'sell'
 
@@ -1039,6 +1357,40 @@ export function symbolStatus(
       if (enter) return at('enter', `${lots}${trend}，進場`)
       if (exit) return at('exit', `${lots}${trend}，出場`)
       return at(h ? 'hold' : 'wait', `${lots}${trend}${h ? '，續抱' : '，等轉為買超'}`)
+    }
+    if (template === 'trust_flow') {
+      const flow = ind.flow[i]
+      if (Number.isNaN(flow)) return at('no_data', '缺少投信買賣超資料（FinMind）')
+      const lots = `投信 ${params.flowDays} 日累計${flow > 0 ? '買超' : '賣超'} ${Math.round(Math.abs(flow) / 1000).toLocaleString()} 張`
+      if (enter) return at('enter', `${lots}，進場`)
+      if (exit) return at('exit', `${lots}，出場`)
+      return at(h ? 'hold' : 'wait', `${lots}${h ? '，續抱' : '，等轉為買超'}`)
+    }
+    if (template === 'monthly_trend') {
+      const t = ind.trend[i]
+      if (Number.isNaN(t)) return at('no_data', `資料不足 ${params.months} 個月，均線還算不出來`)
+      const line = `收盤 ${num(c)}，${params.months} 個月均線 ${num(t)}`
+      if (enter) return at('enter', `${line}，站上均線，進場`)
+      if (exit) return at('exit', `${line}，跌破均線，出場`)
+      return at(h ? 'hold' : 'wait', h ? `${line}，在均線之上（高 ${gap(t, c)}），續抱` : `${line}，還差 ${gap(c, t)} 才站上`)
+    }
+    if (template === 'revenue_drift') {
+      const [y, sp, m] = [ind.yoy3[i], ind.surprise[i], ind.month[i]]
+      if (Number.isNaN(sp)) return at('no_data', '月營收資料不足（至少要 27 個月的營收）')
+      const month = `${Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, '0')}`
+      const reading = `依 ${month} 月營收：近 3 個月年增 ${y.toFixed(1)}%，比之前 12 個月平均${sp >= 0 ? '高' : '低'} ${Math.abs(sp).toFixed(1)} 個百分點（門檻 ${params.surprisePct}）`
+      if (enter) return at('enter', `${reading}，進場`)
+      if (exit) return at('exit', `${reading}，出場`)
+      return at(h ? 'hold' : 'wait', `${reading}${h ? '，續抱到下次月營收' : '，等下次月營收'}`)
+    }
+    if (template === 'earnings_drift') {
+      const [sue, e, q] = [ind.sue[i], ind.eps[i], ind.quarter[i]]
+      if (Number.isNaN(sue)) return at('no_data', '季報資料不足（至少要 13 季的 EPS）')
+      const quarter = `${Math.floor(q / 4)} 年第 ${(q % 4) + 1} 季`
+      const reading = `依 ${quarter}：EPS ${e.toFixed(2)}，盈餘驚喜 ${sue.toFixed(1)} 個標準差（門檻 ${params.sueMin}）`
+      if (enter) return at('enter', `${reading}，進場`)
+      if (exit) return at('exit', `${reading}，出場`)
+      return at(h ? 'hold' : 'wait', `${reading}${h ? '，續抱到下一季財報' : '，等下一季財報'}`)
     }
     return at('no_data', '這個範本沒有每日訊號')
   }

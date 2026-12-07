@@ -14,7 +14,7 @@ import {
 import { INTERPRET_RULES, interpretBacktest, type Finding } from './interpret'
 import { calmarOf, outOfSampleVerdict, type PassVerdict } from './passRule'
 import { STARTER_STRATEGIES } from './starterStrategies'
-import { STRATEGY_TEMPLATES, defaultParams } from './templates'
+import { STRATEGY_TEMPLATES, dataNeedsOf, defaultParams } from './templates'
 import { cadenceOf } from './weekly'
 
 // Strategy comparison (handbook 10 §6.5): every default template on one
@@ -121,6 +121,11 @@ export function runComparison({ entries, base, oosFraction, maxDrawdownLimitPerc
     if (STRATEGY_TEMPLATES[entry.template].chipData && !base.chips) {
       curves.push(null)
       return { ...empty, error: '沒有法人買賣超資料（FinMind 額度用完時稍後再試）' }
+    }
+    const missing = dataNeedsOf(entry.template, entry.params).filter((k) => !Object.values(base.extra ?? {}).some((e) => e[k] !== undefined))
+    if (missing.length > 0) {
+      curves.push(null)
+      return { ...empty, error: '沒有這個範本需要的資料（投信、融資、放空、月營收或季報；FinMind 額度用完時稍後再試）' }
     }
     const input: BacktestInput = { ...base, template: entry.template, params: entry.params, cadence }
     const result = entry.template === 'buy_hold' ? bench : runBacktest(input)

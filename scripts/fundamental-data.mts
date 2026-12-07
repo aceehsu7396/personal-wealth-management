@@ -7,11 +7,18 @@
 // retries.
 //
 //   npx tsx scripts/fundamental-data.mts
+//   npx tsx scripts/fundamental-data.mts --validation   (附錄 I's datasets
+//                                                    and ETFs instead)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { daysBefore, rebalanceDates } from '../src/lib/fundamental/calendar.ts'
 import { isCommonStock, rankByTradeValue, type MarketDay } from '../src/lib/fundamental/universe.ts'
-import { BACKTEST_END, BACKTEST_START, CACHE_DIR, FINMIND_STARTS, LIST_DAYS, LIST_SIZE, STOCK_DATASETS, type StockDataset } from '../src/lib/fundamental/spec.ts'
+import { BACKTEST_END, BACKTEST_START, CACHE_DIR, FINMIND_STARTS, LIST_DAYS, LIST_SIZE, STOCK_DATASETS } from '../src/lib/fundamental/spec.ts'
+import { ETFS, VALIDATION_DATASETS, VALIDATION_STARTS } from '../src/lib/validation/spec.ts'
+
+const VALIDATION = process.argv.includes('--validation')
+const DATASETS: readonly string[] = VALIDATION ? VALIDATION_DATASETS : STOCK_DATASETS
+const STARTS: Record<string, string> = VALIDATION ? VALIDATION_STARTS : FINMIND_STARTS
 
 const TWSE_GAP_MS = 2500
 const QUOTA_WAIT_MS = 10 * 60_000
@@ -123,10 +130,14 @@ writeJson(`${CACHE_DIR}/lists.json`, { calendar, rebalances, lists })
 const seen = new Map<string, number>()
 for (const list of Object.values(lists)) for (const code of list.slice(0, LIST_SIZE)) seen.set(code, (seen.get(code) ?? 0) + 1)
 const codes = [...seen.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c)
-log(`共 ${codes.length} 檔需要 FinMind 資料，約 ${codes.length * STOCK_DATASETS.length} 次請求`)
+log(`共 ${codes.length} 檔需要 FinMind 資料，約 ${codes.length * DATASETS.length} 次請求`)
 await finmind('TaiwanStockInfo', '')
+if (VALIDATION) {
+  // The ETFs of 附錄 I (prices and dividends only).
+  for (const etf of ETFS) for (const dataset of ['TaiwanStockPrice', 'TaiwanStockDividend']) await finmind(dataset, etf, '2005-01-01')
+}
 for (const [i, code] of codes.entries()) {
-  for (const dataset of STOCK_DATASETS) await finmind(dataset as StockDataset, code, FINMIND_STARTS[dataset])
+  for (const dataset of DATASETS) await finmind(dataset, code, STARTS[dataset])
   if ((i + 1) % 10 === 0 || i === codes.length - 1) log(`FinMind ${i + 1}/${codes.length} 檔完成（本次 ${finmindCalls} 次請求）`)
 }
 log('完成')
