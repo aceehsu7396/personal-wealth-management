@@ -204,7 +204,9 @@ export function PaperAssistant(ctx: Ctx) {
   const ex = executionOf(account)
   const summary = adviceSummary(items)
   const week = weeklyReview(account, ctx.today)
-  const control = cardProfile(strategy)?.status === '未通過'
+  const profile = cardProfile(strategy)
+  const control = profile?.status === '未通過' && !profile.observing
+  const observing = profile?.status === '未通過' && !!profile.observing
 
   return (
     <div className="mt-4 rounded-md border border-gray-200 p-4 dark:border-gray-700">
@@ -212,6 +214,7 @@ export function PaperAssistant(ctx: Ctx) {
         <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">進出場助手</h3>
         <span className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
           {control && <Badge tone="warn">對照組</Badge>}
+          {observing && <Badge tone="info">觀察組</Badge>}
           <Badge tone={backtestPassed ? 'good' : 'warn'}>{backtestPassed ? '回測已通過' : '回測未通過'}</Badge>
           {regime ? `局勢「${regime.label}」・部位倍數 ${regime.multiplier}` : '局勢資料未載入（部位倍數以 1 計）'}
           {snap && `・資料日期 ${snap.date}`}
@@ -219,7 +222,12 @@ export function PaperAssistant(ctx: Ctx) {
       </div>
       {control && (
         <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
-          對照組：這個策略未通過驗證（{cardProfile(strategy)!.basis}）。結果用來和通過的策略對照，不作為實單依據。
+          對照組：這個策略未通過驗證（{profile!.basis}）。結果用來和通過的策略對照，不作為實單依據。
+        </p>
+      )}
+      {observing && (
+        <p className="mt-2 text-xs text-gray-600 dark:text-gray-400">
+          觀察組：這個策略在前瞻觀察中（手冊附錄 K，2026-12-10～2027-12-09）。這個帳戶用來練習照規則執行，正式結果以附錄 K 用完整名單計算的為準，不作為實單依據。
         </p>
       )}
       {!backtestPassed && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">「{strategy.name}」還沒有通過回測：可以照練，但這張卡的虛擬交易結果不能用來解鎖實單。</p>}

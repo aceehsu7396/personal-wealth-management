@@ -207,3 +207,56 @@ describe('validation options', () => {
     expect(r.trades[0].shares * r.trades[0].entryPrice).toBeGreaterThan(90_000)
   })
 })
+
+// 附錄 L: both surprises together, and the 0050 200-day filter (with a
+// 3-day average here so the hand count stays small).
+describe('dual_surprise and the market filter', () => {
+  const months = Array.from({ length: 28 }, (_, k) => `${2022 + Math.floor(k / 12)}-${String((k % 12) + 1).padStart(2, '0')}`)
+  const revenue = months.map((month, k) => {
+    const [y, m] = month.split('-').map(Number)
+    const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`
+    return { month, revenue: k >= 25 ? 130 : 100, availableOn: `${next}-11` }
+  })
+  const epsOf = (jump: boolean) => {
+    const quarterEnds = ['03-31', '06-30', '09-30', '12-31']
+    const deadlines: Record<string, string> = { '03-31': '05-30', '06-30': '08-31', '09-30': '11-29', '12-31': '03-31' }
+    return Array.from({ length: 13 }, (_, k) => {
+      const y = 2021 + Math.floor(k / 4)
+      const qe = quarterEnds[k % 4]
+      const next = new Date(`${qe === '12-31' ? y + 1 : y}-${deadlines[qe]}T00:00:00Z`)
+      next.setUTCDate(next.getUTCDate() + 1)
+      // The last quarter jumps to 5, or falls to 1 (below a year before).
+      const value = k === 12 ? (jump ? 5 : 1) : 1 + k * 0.1 + (k % 2) * 0.05
+      return { quarter: `${y}-${qe}`, eps: value, availableOn: next.toISOString().slice(0, 10) }
+    })
+  }
+  const b = bars(Array.from({ length: 80 }, () => 100), '2024-03-04')
+
+  it('holds only while both surprises stand', () => {
+    // Revenue qualifies from 04-11 (2024-03 data), the 2024Q1 EPS from
+    // 05-31: both from Friday 05-31, bought Monday 06-03.
+    const both = run({ template: 'dual_surprise', params: { surprisePct: 10, sueMin: 1, atrStop: 0 }, data: { 'TW:2330': b }, extra: { 'TW:2330': { revenue, eps: epsOf(true) } } })
+    expect(both.trades.map((t) => t.entryDate)).toEqual(['2024-06-03'])
+    // Earnings falling instead: revenue alone is not enough.
+    const revOnly = run({ template: 'dual_surprise', params: { surprisePct: 10, sueMin: 1, atrStop: 0 }, data: { 'TW:2330': b }, extra: { 'TW:2330': { revenue, eps: epsOf(false) } } })
+    expect(revOnly.trades).toHaveLength(0)
+    const [st] = symbolStatus('dual_surprise', { surprisePct: 10, sueMin: 1 }, { 'TW:2330': b }, {}, undefined, { today: b.at(-1)!.date }, { 'TW:2330': { revenue, eps: epsOf(true) } })
+    expect(st.reading).toContain('同時成立')
+    expect(dataNeedsOf('dual_surprise', defaultParams('dual_surprise'))).toEqual(['revenue', 'eps'])
+  })
+
+  it('sells below the market average and buys back when it recovers', () => {
+    const dates = b.map((x) => x.date)
+    const d = dates.indexOf('2024-06-10')
+    // The market rises a point a day, but closes at 50 on 06-10, 11 and 12:
+    // below its 3-day average each day (on the 12th, 50 is not above 50).
+    const market = bars(dates.map((_, i) => (i >= d && i <= d + 2 ? 50 : 100 + i)), '2024-03-04')
+    const r = run({ template: 'earnings_drift', params: { sueMin: 1, atrStop: 0 }, data: { 'TW:2330': b }, extra: { 'TW:2330': { eps: epsOf(true) } }, marketFilter: { bars: market, days: 3 } })
+    // Bought 06-03; out at the open after 06-10; back above on 06-13, so
+    // the quarter still qualifying buys again at the open of 06-14.
+    expect(r.trades.map((t) => [t.entryDate, t.exitDate])).toEqual([
+      ['2024-06-03', '2024-06-11'],
+      ['2024-06-14', dates.at(-1)],
+    ])
+  })
+})

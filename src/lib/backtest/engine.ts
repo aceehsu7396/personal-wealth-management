@@ -60,6 +60,10 @@ export interface BacktestInput {
   slots?: number
   eligible?: (symbol: string, date: string) => boolean
   priority?: (symbol: string, date: string) => number
+  // Validation only (附錄 L L4): while the reference closes below its
+  // `days` average, every position is sold and none is opened; when it
+  // closes back above, the template's rules apply again at once.
+  marketFilter?: { bars: Bar[]; days: number }
 }
 
 // When a live check decides (paper trading): the cadence, and today, to
@@ -344,6 +348,10 @@ function prepare(template: StrategyTemplate, params: Record<string, number>, bar
   } else if (template === 'earnings_drift') {
     const e = epsIndicators(bars, extra?.eps)
     Object.assign(ind, { sue: e.sue, eps: e.eps, event: e.event, quarter: e.quarter })
+  } else if (template === 'dual_surprise') {
+    const r = revenueIndicators(bars, extra?.revenue)
+    const e = epsIndicators(bars, extra?.eps)
+    Object.assign(ind, { yoy3: r.yoy3, surprise: r.surprise, month: r.month, sue: e.sue, eps: e.eps, quarter: e.quarter })
   }
   if (STRATEGY_TEMPLATES[template].monthly) ind.monthEnd = monthEnds(bars, timing?.today)
   if (params.marginRiseMax > 0) ind.marginRise = riseOver(bars, extra?.margin, 20)
@@ -454,8 +462,30 @@ function templateSignal(template: StrategyTemplate, params: Record<string, numbe
     if (!known) return null
     if (!pos && hold) return { side: 'buy', reason: 'signal', atrAtSignal: d.atr[i] }
     if (pos && !hold) return { side: 'sell', reason: 'signal' }
+  } else if (template === 'dual_surprise') {
+    // Both conditions on the latest data, every day (附錄 L L3).
+    if (Number.isNaN(ind.surprise[i]) || Number.isNaN(ind.sue[i])) return null
+    const hold = dualHolds(params, ind, i)
+    if (!pos && hold) return { side: 'buy', reason: 'signal', atrAtSignal: d.atr[i] }
+    if (pos && !hold) return { side: 'sell', reason: 'signal' }
   }
   return null
+}
+
+const dualHolds = (params: Record<string, number>, ind: Record<string, number[]>, i: number) =>
+  ind.yoy3[i] > 0 && ind.surprise[i] >= params.surprisePct && ind.eps[i] > 0 && ind.sue[i] >= params.sueMin
+
+// Validation only (附錄 L L4): whether the market reference (0050) closed
+// above its N-day average on each date, carried to dates it has no bar.
+function marketOkOn(filter: NonNullable<BacktestInput['marketFilter']>, bars: Bar[]): number[] {
+  const closes = filter.bars.map((b) => b.close)
+  const avg = sma(closes, filter.days)
+  const byDate = new Map(filter.bars.map((b, k) => [b.date, Number.isNaN(avg[k]) ? NaN : closes[k] > avg[k] ? 1 : 0]))
+  let last = NaN
+  return bars.map((b) => {
+    if (byDate.has(b.date)) last = byDate.get(b.date)!
+    return last
+  })
 }
 
 function monthOf(date: string): string {
@@ -468,6 +498,7 @@ export function runBacktest(input: BacktestInput): BacktestResult {
   const symbols = Object.keys(input.data).filter((s) => input.data[s].length > 0)
   const timing: DecisionTiming = { cadence: input.cadence, decisionDay: input.decisionDay }
   const data = Object.fromEntries(symbols.map((s) => [s, prepare(template, params, input.data[s], input.chips?.[s], timing, input.extra?.[s])]))
+  if (input.marketFilter) for (const s of symbols) data[s].ind.marketOk = marketOkOn(input.marketFilter, data[s].bars)
   const weekly = cadenceOf(template, input.cadence) === 'weekly'
   const day = input.decisionDay ?? DEFAULT_DECISION_DAY
   // Rotations rebalance at the end of each month, or of each week.
@@ -669,7 +700,16 @@ export function runBacktest(input: BacktestInput): BacktestResult {
       for (const s of symbols) {
         const i = data[s].at.get(date)
         if (i === undefined) continue
-        const order = signal(template, params, data[s], i, positions.get(s))
+        const m = data[s].ind.marketOk
+        const pos = positions.get(s)
+        // The market filter (附錄 L L4): below the average, out and no
+        // entries; just back above, the rules judge at once.
+        if (m && m[i] === 0) {
+          if (pos) pending.set(s, { side: 'sell', reason: 'signal' })
+          continue
+        }
+        const resumed = !!m && i > 0 && m[i] === 1 && m[i - 1] === 0
+        const order = resumed && !pos ? signal(template, params, data[s], i, pos, true) : signal(template, params, data[s], i, pos)
         if (order?.side === 'buy' && eligibleNow && !eligibleNow(s)) continue
         if (order) pending.set(s, order)
       }
@@ -1197,6 +1237,12 @@ export function symbolStatus(
     if (template === 'earnings_drift') {
       return { entry: { note: `下一季財報可用時：EPS > 0，且盈餘驚喜 ≥ ${p.sueMin} 個標準差` }, exit: { note: '下一季財報可用時條件不再成立' } }
     }
+    if (template === 'dual_surprise') {
+      return {
+        entry: { note: `月營收驚喜 ≥ ${p.surprisePct} 個百分點，且盈餘驚喜 ≥ ${p.sueMin} 個標準差，同時成立` },
+        exit: { note: '任一條件不再成立' },
+      }
+    }
 
     if (template === 'donchian' || template === 'weekly_breakout') {
       const src = template === 'donchian' ? d.bars : wBars
@@ -1400,6 +1446,17 @@ export function symbolStatus(
       if (enter) return at('enter', `${reading}，進場`)
       if (exit) return at('exit', `${reading}，出場`)
       return at(h ? 'hold' : 'wait', `${reading}${h ? '，續抱到下一季財報' : '，等下一季財報'}`)
+    }
+    if (template === 'dual_surprise') {
+      const [y, sp, sue, e] = [ind.yoy3[i], ind.surprise[i], ind.sue[i], ind.eps[i]]
+      if (Number.isNaN(sp)) return at('no_data', '月營收資料不足（至少要 27 個月的營收）')
+      if (Number.isNaN(sue)) return at('no_data', '季報資料不足（至少要 13 季的 EPS）')
+      const revOk = y > 0 && sp >= params.surprisePct
+      const epsOk = e > 0 && sue >= params.sueMin
+      const reading = `月營收驚喜 ${sp.toFixed(1)} 個百分點（門檻 ${params.surprisePct}）${revOk ? '✓' : '✗'}；盈餘驚喜 ${sue.toFixed(1)} 個標準差（門檻 ${params.sueMin}）${epsOk ? '✓' : '✗'}`
+      if (enter) return at('enter', `${reading}，同時成立，進場`)
+      if (exit) return at('exit', `${reading}，不再同時成立，出場`)
+      return at(h ? 'hold' : 'wait', `${reading}${h ? '，續抱' : '，等兩者同時成立'}`)
     }
     return at('no_data', '這個範本沒有每日訊號')
   }

@@ -120,7 +120,7 @@ export function cardProfile(card: Pick<TradingStrategy, 'template' | 'params'>):
 // Built-ins rewritten after release (2026-12-08: 附錄 I results), offered
 // as an update on the trader's copy.
 // The low-volatility card follows its quarterly pool (scripts/low-vol-pool.mts).
-export const BUILTIN_REVISIONS: Record<string, number> = { 'low-vol-top10': Number(LOW_VOL_POOL.asOf.replace(/-/g, '')), 'tw50-200d-filter': 2 }
+export const BUILTIN_REVISIONS: Record<string, number> = { 'low-vol-top10': Number(LOW_VOL_POOL.asOf.replace(/-/g, '')), 'tw50-200d-filter': 3, 'v-revenue-drift': 2, 'v-earnings-drift': 2 }
 
 // The newer built-in for a library entry, when there is one.
 export function builtInUpdate(t: LibraryTemplate): LibraryTemplate | null {

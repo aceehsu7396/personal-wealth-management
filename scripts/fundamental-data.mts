@@ -143,4 +143,18 @@ for (const [i, code] of codes.entries()) {
   for (const dataset of DATASETS) await finmind(dataset, code, STARTS[dataset])
   if ((i + 1) % 10 === 0 || i === codes.length - 1) log(`FinMind ${i + 1}/${codes.length} 檔完成（本次 ${finmindCalls} 次請求）`)
 }
+
+// 附錄 L: the mid caps (ranks 151–300) not in any top-150 list, with
+// prices, dividends, revenue and statements only.
+if (VALIDATION && process.argv.includes('--mid')) {
+  const midSeen = new Map<string, number>()
+  for (const list of Object.values(lists)) for (const code of list.slice(LIST_SIZE, LIST_SIZE * 2)) if (!seen.has(code)) midSeen.set(code, (midSeen.get(code) ?? 0) + 1)
+  const mid = [...midSeen.entries()].sort((a, b) => b[1] - a[1]).map(([c]) => c)
+  const MID_DATASETS = ['TaiwanStockPrice', 'TaiwanStockDividend', 'TaiwanStockMonthRevenue', 'TaiwanStockFinancialStatements']
+  log(`中型股另需 ${mid.length} 檔，約 ${mid.length * MID_DATASETS.length} 次請求`)
+  for (const [i, code] of mid.entries()) {
+    for (const dataset of MID_DATASETS) await finmind(dataset, code, STARTS[dataset])
+    if ((i + 1) % 10 === 0 || i === mid.length - 1) log(`中型股 ${i + 1}/${mid.length} 檔完成（本次 ${finmindCalls} 次請求）`)
+  }
+}
 log('完成')

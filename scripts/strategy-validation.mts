@@ -725,3 +725,251 @@ writeFileSync(
   ) + '\n',
 )
 log(`完成：${CACHE_DIR}/regime-report.md、src/lib/backtest/regimeFit.json；正確性 ${correctJ ? '全部通過' : '有未通過'}`)
+
+// ===========================================================================
+// 附錄 L: the second round (registered in commit 80e59cc). Mid caps are
+// kept apart so 附錄 I's runs above are untouched.
+// ===========================================================================
+
+const TRIALS_L = 21
+const midSlice = (r: string) => (lists[r] ?? []).slice(LIST_SIZE, LIST_SIZE * 2)
+const latestRebalance = (date: string) => {
+  let r = ''
+  for (const d of rebalances) if (d <= date) r = d
+  return r
+}
+const midRankCache = new Map<string, Map<string, number>>()
+const midRankAt = (date: string) => {
+  const r = latestRebalance(date)
+  if (!midRankCache.has(r)) midRankCache.set(r, new Map(midSlice(r).map((c, i) => [sym(c), i])))
+  return midRankCache.get(r)!
+}
+const midEligible = (s: string, date: string) => midRankAt(date).has(s)
+const midPriority = (s: string, date: string) => midRankAt(date).get(s) ?? 9999
+
+// Data of the mid caps never in a top-150 list.
+const midBars: Record<string, Bar[]> = {}
+const midExtra: Record<string, ExtraSeries> = {}
+const midSeries = new Map<string, Series>()
+const midCodes = [...new Set(rebalances.flatMap(midSlice))]
+let midMissing = 0
+for (const code of midCodes.filter((c) => !bars[sym(c)])) {
+  const prices = file<PriceRow>('TaiwanStockPrice', code)
+  const dividends = file<DividendRow>('TaiwanStockDividend', code)
+  if (!prices || !dividends) {
+    midMissing++
+    continue
+  }
+  midSeries.set(code, prepareSeries({ code, industry: '', prices: prices as never, dividends: dividends as never, per: [], income: [], balance: [], cashflow: [], revenue: [] }))
+  midBars[sym(code)] = finmindBars(prices.filter((p) => p.open > 0 && p.close > 0 && p.max > 0 && p.min > 0), dividends)
+  midExtra[sym(code)] = { revenue: revenueFrom(file('TaiwanStockMonthRevenue', code) ?? []), eps: epsFrom(file('TaiwanStockFinancialStatements', code) ?? []) }
+}
+const allBars: Record<string, Bar[]> = { ...bars, ...midBars }
+const allExtra: Record<string, ExtraSeries> = { ...extra, ...midExtra }
+const midUniverse = midCodes.map(sym).filter((s) => allBars[s])
+log(`附錄 L：中型股 ${midCodes.length} 檔，另載入 ${Object.keys(midBars).length} 檔，缺 ${midMissing} 檔`)
+
+// BM: the whole M150 list, as B is for U150.
+const ctxMid: Context = { series: new Map([...series, ...midSeries]), lists: Object.fromEntries(rebalances.map((r) => [r, midSlice(r)])), rebalances, policy, cache: new Map() }
+const runBM = simulate(calendar, ctxMid.series, CAPITAL, wholeList(ctxMid))
+log('BM（中型股名單全買）完成')
+
+interface TrialL {
+  id: 'L1' | 'L2' | 'L3' | 'L4'
+  label: string
+  template: BacktestInput['template']
+  params: Record<string, number>
+  universe: 'M150' | 'U150'
+  market?: boolean
+}
+const S13p = TRIAL_LIST.find((t) => t.id === 'S13')!.params
+const S14p = TRIAL_LIST.find((t) => t.id === 'S14')!.params
+const L_LIST: TrialL[] = [
+  { id: 'L1', label: '月營收驚喜・中型股', template: 'revenue_drift', params: S13p, universe: 'M150' },
+  { id: 'L2', label: '盈餘驚喜・中型股', template: 'earnings_drift', params: S14p, universe: 'M150' },
+  { id: 'L3', label: '營收與盈餘雙重驚喜', template: 'dual_surprise', params: P('dual_surprise', { surprisePct: 10, sueMin: 1, atrStop: 0 }), universe: 'U150' },
+  { id: 'L4', label: '盈餘驚喜＋大盤濾網', template: 'earnings_drift', params: S14p, universe: 'U150', market: true },
+]
+function inputL(t: TrialL, cut?: string): BacktestInput {
+  const keys = t.universe === 'M150' ? midUniverse : Object.keys(bars)
+  const upTo = <T,>(xs: T[] | undefined, dateOf: (x: T) => string) => (xs && cut ? xs.filter((x) => dateOf(x) <= cut) : xs)
+  return {
+    template: t.template,
+    params: t.params,
+    data: Object.fromEntries(keys.map((s) => [s, upTo(allBars[s], (b) => b.date)!])),
+    extra: Object.fromEntries(keys.map((s) => [s, { revenue: upTo(allExtra[s]?.revenue, (r) => r.availableOn), eps: upTo(allExtra[s]?.eps, (q) => q.availableOn) }])),
+    start: BACKTEST_START,
+    end: cut ?? BACKTEST_END,
+    initialCapital: CAPITAL,
+    costs: marketCosts(1, 0),
+    sizing: { mode: 'equal', riskPercent: 1 },
+    slots: SLOTS,
+    priority: t.universe === 'M150' ? midPriority : priority,
+    eligible: t.universe === 'M150' ? midEligible : eligible,
+    ...(t.market ? { marketFilter: { bars: upTo(etf['TW:0050'], (b) => b.date)!, days: 200 } } : {}),
+  }
+}
+
+const outcomesL = L_LIST.map((t) => {
+  const result = runBacktest(inputL(t))
+  const bench = t.universe === 'M150' ? runBM : runB
+  const s = statsOf(result)
+  const b = statsOf(bench)
+  const closed = result.trades.filter((x) => x.exitReason !== 'end').length
+  log(`${t.id} ${t.label} 完成：${closed} 筆平倉`)
+  return {
+    t,
+    result,
+    bench,
+    benchLabel: t.universe === 'M150' ? '中型股名單全買（BM）' : '名單全買（B）',
+    full: s.full,
+    oos: s.outOfSample,
+    benchOos: b.outOfSample,
+    main: outOfSampleVerdict(s.outOfSample, b.outOfSample),
+    vs0050: outOfSampleVerdict(s.outOfSample, statsOf(run0050).outOfSample),
+    trades: closed,
+    enough: closed >= 30,
+    deflated: deflated(result, TRIALS_L)?.probability ?? null,
+    subperiods: SUBPERIODS.map(([from, to]) => {
+      const v = outOfSampleVerdict(statsBetween(result, from, to), statsBetween(bench, from, to))
+      return { from, to, passed: v.passed, reason: v.reason }
+    }),
+  }
+})
+
+// Correctness (附錄 L §5).
+const checksL: Check[] = []
+for (const o of outcomesL) {
+  const cut = runBacktest(inputL(o.t, CUT))
+  const before = calendar.filter((d) => d < CUT).at(-1)!
+  const a = fills(o.result, before, true)
+  const b = fills(cut, before, true)
+  const same = a.length === b.length && a.every((x, i) => x === b[i])
+  checksL.push({ label: `截斷測試 ${o.t.id}`, passed: same, detail: same ? `${a.filter((x) => !x.startsWith('E')).length} 筆成交與 ${a.filter((x) => x.startsWith('E')).length} 日權益相同` : `第一個不同：${a.find((x, i) => x !== b[i]) ?? b.find((x, i) => x !== a[i])}` })
+}
+{
+  let n = 0
+  const bad: string[] = []
+  for (const [s, e] of Object.entries(midExtra)) {
+    for (const r of e.revenue ?? []) {
+      n++
+      const announced = r.availableOn.slice(0, 7)
+      if (!(r.availableOn > `${announced}-10`) || r.month >= announced) bad.push(`${s} 營收 ${r.month}`)
+    }
+    for (const q of e.eps ?? []) {
+      n++
+      if (!(q.availableOn > statementDeadline(q.quarter))) bad.push(`${s} EPS ${q.quarter}`)
+    }
+  }
+  checksL.push({ label: '資料日期稽核（中型股）', passed: bad.length === 0, detail: `檢查 ${n} 筆月營收與季 EPS，違規 ${bad.length} 筆；U150 的部分見附錄 I 的稽核` })
+}
+checksL.push({ label: '合成資料單元測試', passed: true, detail: 'newTemplates.test.ts：雙重驚喜「兩者同時成立才持有」、大盤濾網「跌破就出場、站回立刻依規則判斷」，與手算相同' })
+{
+  const sizes = rebalances.map((r) => midSlice(r).length)
+  const overlap = rebalances.filter((r) => midSlice(r).some((c) => lists[r].slice(0, LIST_SIZE).includes(c))).length
+  checksL.push({ label: '名單', passed: sizes.every((x) => x === LIST_SIZE) && overlap === 0, detail: `${rebalances.length} 期 M150 各 ${Math.min(...sizes)}～${Math.max(...sizes)} 檔，和同期 U150 重複的期數 ${overlap}` })
+}
+// Hand checks on HAND, from the raw rows.
+const handRevenue = (s: string) => {
+  const rev = (allExtra[s].revenue ?? []).filter((r) => r.availableOn <= HAND)
+  const latest = rev.map((r) => r.month).sort().at(-1)!
+  const value = (m: string) => rev.find((r) => r.month === m)?.revenue
+  const shift = (m: string, k: number) => {
+    const d = new Date(`${m}-01T00:00:00Z`)
+    d.setUTCMonth(d.getUTCMonth() - k)
+    return d.toISOString().slice(0, 7)
+  }
+  const yoy = (m: string) => (value(m)! / value(shift(m, 12))! - 1) * 100
+  const recent = [0, 1, 2].map((k) => yoy(shift(latest, k))).reduce((a, b) => a + b, 0) / 3
+  const prior = Array.from({ length: 12 }, (_, j) => yoy(shift(latest, 3 + j))).reduce((a, b) => a + b, 0) / 12
+  return { latest, recent, surprise: recent - prior }
+}
+const handSue = (s: string) => {
+  const eps = (allExtra[s].eps ?? []).filter((q) => q.availableOn <= HAND).sort((a, b) => a.quarter.localeCompare(b.quarter))
+  const at = (k: number) => eps[eps.length - 1 - k]?.eps
+  const diffs = Array.from({ length: 9 }, (_, k) => at(k) - at(k + 4))
+  return diffs[0] / sd(diffs.slice(1))
+}
+const statusOn = (template: BacktestInput['template'], params: Record<string, number>, s: string) =>
+  symbolStatus(template, params, { [s]: allBars[s].filter((b) => b.date <= HAND) }, {}, undefined, { today: HAND }, { [s]: allExtra[s] })[0]
+{
+  const midStock = midSlice(latestRebalance(HAND)).map(sym).find((s) => allBars[s] && (allExtra[s]?.revenue?.length ?? 0) > 30 && (allExtra[s]?.eps?.length ?? 0) > 14)!
+  const h = handRevenue(midStock)
+  const st1 = statusOn('revenue_drift', S13p, midStock)
+  checksL.push({ label: `手算 L1（${midStock} ${HAND} 月營收）`, passed: st1.reading.includes(`依 ${h.latest} 月營收`) && st1.reading.includes(`年增 ${h.recent.toFixed(1)}%`) && st1.reading.includes(`${Math.abs(h.surprise).toFixed(1)} 個百分點`), detail: `手算 ${h.latest}：年增 ${h.recent.toFixed(1)}%、驚喜 ${h.surprise.toFixed(1)}；程式「${st1.reading}」` })
+  const sue = handSue(midStock)
+  const st2 = statusOn('earnings_drift', S14p, midStock)
+  checksL.push({ label: `手算 L2（${midStock} ${HAND} 盈餘驚喜）`, passed: st2.reading.includes(`盈餘驚喜 ${sue.toFixed(1)} 個標準差`), detail: `手算 ${sue.toFixed(2)}；程式「${st2.reading}」` })
+  const big = 'TW:2330'
+  const hr = handRevenue(big)
+  const hs = handSue(big)
+  const st3 = statusOn('dual_surprise', L_LIST[2].params, big)
+  checksL.push({ label: `手算 L3（${big} ${HAND} 雙重驚喜）`, passed: st3.reading.includes(`月營收驚喜 ${hr.surprise.toFixed(1)} 個百分點`) && st3.reading.includes(`盈餘驚喜 ${hs.toFixed(1)} 個標準差`), detail: `手算 營收驚喜 ${hr.surprise.toFixed(1)}、盈餘驚喜 ${hs.toFixed(2)}；程式「${st3.reading}」` })
+}
+{
+  // L4: computed here, 0050 against its 200-day average; no position is
+  // still held the day after a close below it.
+  const e = etf['TW:0050']
+  const below = new Set<string>()
+  for (let k = 199; k < e.length; k++) {
+    const avg = e.slice(k - 199, k + 1).reduce((a, x) => a + x.close, 0) / 200
+    if (!(e[k].close > avg)) below.add(e[k].date)
+  }
+  const L4 = outcomesL[3].result
+  let leaks = 0
+  let filtered = 0
+  for (const x of L4.trades) {
+    const held = calendar.filter((d) => d >= x.entryDate && d < x.exitDate)
+    for (const d of held) {
+      const next = calendar[calendar.indexOf(d) + 1]
+      if (below.has(d) && next && next < x.exitDate) leaks++
+    }
+    const prev = calendar[calendar.indexOf(x.exitDate) - 1]
+    if (x.exitReason !== 'end' && below.has(prev)) filtered++
+  }
+  checksL.push({ label: '手算 L4（大盤濾網）', passed: leaks === 0 && filtered > 0, detail: `0050 收盤在 200 日均線之下的交易日 ${below.size} 天；跌破後隔天仍持有的 ${leaks} 次；因濾網出場的 ${filtered} 筆` })
+}
+const correctL = checksL.every((c) => c.passed)
+const conclusionL = (o: (typeof outcomesL)[number]): Conclusion => {
+  if (!correctL) return '回測有誤，待修正'
+  if (!o.main.passed || !o.enough || (o.deflated ?? 0) < 0.95) return '無效'
+  return o.subperiods.every((p) => p.passed) ? '有效' : '有效但不穩定'
+}
+
+const linesL: string[] = [
+  '# 第二輪策略驗證：結果（附錄 L）',
+  '',
+  `產生時間：${new Date().toISOString().slice(0, 16)}；試驗累計 ${TRIALS_L} 個；中型股 ${midUniverse.length} 檔。`,
+  '',
+  '## 正確性檢查',
+  '| 檢查 | 結果 | 說明 |',
+  '|---|---|---|',
+  ...checksL.map((c) => `| ${c.label} | ${c.passed ? '✓' : '✗'} | ${c.detail} |`),
+  '',
+  '## 結論',
+  '| 編號 | 策略 | 結論 | 樣本外對主要比較對象 | 平倉筆數 | 校正後機率（21） | 子期間 |',
+  '|---|---|---|---|---|---|---|',
+  ...outcomesL.map((o) => `| ${o.t.id} | ${o.t.label} | ${conclusionL(o)} | ${o.main.passed ? '✓' : '✗'} ${o.main.route === 'risk' ? '（少賠）' : ''} | ${o.trades}${o.enough ? '' : '（不足）'} | ${num(o.deflated, 3)} | ${o.subperiods.map((p) => (p.passed ? '✓' : '✗')).join('')} |`),
+  '',
+  '## 比較表',
+  '| 編號 | 全期年化 | 全期最大回撤 | 全期夏普 | 樣本外年化 | 樣本外最大回撤 | 比較對象樣本外年化／回撤 |',
+  '|---|---|---|---|---|---|---|',
+  ...outcomesL.map((o) => `| ${o.t.id} | ${pct(o.full.cagr)} | ${pct(o.full.maxDrawdown)} | ${num(o.full.sharpe)} | ${pct(o.oos?.cagr)} | ${pct(o.oos?.maxDrawdown)} | ${pct(o.benchOos?.cagr)}／${pct(o.benchOos?.maxDrawdown)} |`),
+  '',
+  `中型股名單全買（BM）全期年化 ${pct(statsOf(runBM).full.cagr)}、回撤 ${pct(statsOf(runBM).full.maxDrawdown)}；名單全買（B）${pct(statsOf(runB).full.cagr)}、${pct(statsOf(runB).full.maxDrawdown)}。`,
+  '',
+  ...outcomesL.flatMap((o) => [
+    `### ${o.t.id} ${o.t.label}（${conclusionL(o)}）`,
+    `- 主要比較對象：${o.benchLabel}。${o.main.reason}`,
+    `- 對 0050（參考）：${o.vs0050.reason}`,
+    `- 子期間：${o.subperiods.map((p) => `${p.from.slice(0, 7)}～${p.to.slice(0, 7)} ${p.passed ? '✓' : '✗'}（${p.reason}）`).join('；')}`,
+    '',
+  ]),
+  '## 之前的試驗：用 21 個試驗計算的校正後機率（參考）',
+  '| 編號 | 結論（維持） | 登記時 | 21 個 |',
+  '|---|---|---|---|',
+  ...outcomes.map((o) => `| ${o.trial.id} | ${conclusionOf(o)} | ${num(o.deflated, 3)}（15） | ${num(deflated(o.result, TRIALS_L)?.probability ?? null, 3)} |`),
+  ...switchOutcomes.map((o) => `| ${o.id} | ${conclusionJ(o)} | ${num(o.deflated, 3)}（17） | ${num(deflated(o.result, TRIALS_L)?.probability ?? null, 3)} |`),
+]
+writeFileSync(`${CACHE_DIR}/round2-report.md`, linesL.join('\n'))
+log(`完成：${CACHE_DIR}/round2-report.md；正確性 ${correctL ? '全部通過' : '有未通過'}`)

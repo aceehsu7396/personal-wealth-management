@@ -651,6 +651,7 @@ export const StrategyTemplateSchema = z.enum([
   'trust_flow',
   'revenue_drift',
   'earnings_drift',
+  'dual_surprise',
   'discretionary',
 ])
 export type StrategyTemplate = z.infer<typeof StrategyTemplateSchema>

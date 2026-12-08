@@ -178,6 +178,7 @@ export function StrategiesPage() {
                       {STATUS_TEXT[profile.status]}
                     </Badge>
                     {profile.purpose && <Badge tone="info">{profile.purpose}</Badge>}
+                    {profile.observing && <Badge tone="info">前瞻觀察中</Badge>}
                   </div>
                   <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">{t.edge}</p>
                   {now && row && (

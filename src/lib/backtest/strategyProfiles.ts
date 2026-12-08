@@ -17,6 +17,9 @@ export interface StrategyProfile {
   trial?: string
   // False when the trial is the same rule with other parameters or symbols.
   exact?: boolean
+  // Under the forward observation of handbook 附錄 K (paper accounts of it
+  // are an observation group, not a control group).
+  observing?: boolean
   basis: string
 }
 
@@ -42,7 +45,7 @@ const failed = (trial: string, exact: boolean, purpose: Purpose, basis: string):
 export const STRATEGY_PROFILES: Record<string, StrategyProfile> = {
   // Starters.
   'low-vol-top10': { purpose: '少賠', status: '有效', trial: 'S3', exact: true, basis: '附錄 I S3：靠少賠通過，樣本外回撤 −12.5%（名單全買 −39.5%），年化 18.9%（35.6%）' },
-  'tw50-200d-filter': failed('S2', true, '少賠', '附錄 I S2：樣本外年化 35.5% 低於持有 0050 的 39.7%，回撤也沒小到 2/3'),
+  'tw50-200d-filter': { ...failed('S2', true, '少賠', '附錄 I S2：樣本外年化 35.5% 低於持有 0050 的 39.7%，回撤也沒小到 2/3'), observing: true },
   'tw50-120d-filter': failed('S2', false, '少賠', '同類的 200 日線版本（附錄 I S2）未通過；120 日線沒有單獨驗證'),
   'tw50-trend': failed('S4', false, '少賠', '同規則的個股版本（附錄 I S4，20／120 日）未通過'),
   'etf-dual-momentum': failed('S7', false, '多賺', '同類的雙動能（附錄 I S7）只換手 6 次、未通過'),
@@ -58,13 +61,13 @@ export const STRATEGY_PROFILES: Record<string, StrategyProfile> = {
   'v-multi-asset-trend': failed('S10', true, '少賠', '附錄 I S10：回撤 −14.5%，差一點達到 −14.8% 的門檻'),
   'v-risk-parity': failed('S11', true, '少賠', '附錄 I S11：夏普 1.36，略低於 1.38'),
   'v-trust-flow': failed('S12', true, '多賺', '附錄 I S12：樣本外和名單全買相同，回撤更大'),
-  'v-revenue-drift': failed('S13', true, '多賺', '附錄 I S13：報酬與子期間都勝出，但扣掉運氣後機率 0.851；回撤 −51%'),
-  'v-earnings-drift': failed('S14', true, '多賺', '附錄 I S14：報酬與子期間都勝出，但扣掉運氣後機率 0.914；回撤 −52%'),
+  'v-revenue-drift': { ...failed('S13', true, '多賺', '附錄 I S13：報酬與子期間都勝出，但扣掉運氣後機率 0.851；回撤 −51%'), observing: true },
+  'v-earnings-drift': { ...failed('S14', true, '多賺', '附錄 I S14：報酬與子期間都勝出，但扣掉運氣後機率 0.914；回撤 −52%'), observing: true },
   'v-ma-margin-filter': failed('F1', true, '少賠', '附錄 I F1：比不加濾網好，但扣掉運氣後機率 0.698'),
   'v-ma-short-filter': failed('F2', true, '少賠', '附錄 I F2：只比不加濾網多 0.3 個百分點'),
   // The comparison set.
   'compare:ma_cross': failed('S4', false, '多賺', '同類的均線交叉（附錄 I S4）未通過'),
-  'compare:ma_200': failed('S2', true, '少賠', '附錄 I S2 未通過'),
+  'compare:ma_200': { ...failed('S2', true, '少賠', '附錄 I S2 未通過'), observing: true },
   'compare:donchian': failed('S5', false, '多賺', '同規則的個股版本（附錄 I S5）未通過'),
   'compare:rsi_reversion': { purpose: '多賺', status: '未通過', basis: '附錄 H 第三級：RSI(2) 先前測過，結果不好' },
   'compare:chip_flow': failed('S1', false, '少賠', '同規則的名單版本（附錄 I S1）未通過'),
