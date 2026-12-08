@@ -13,6 +13,8 @@ export const ETFS = ['0050', '00679B', '00635U']
 // List strategies hold at most 20 names, each bought with 1/20 of equity.
 export const SLOTS = 20
 export const TRIALS = 15
+// 附錄 J adds R1 and R2: the trial count keeps adding up.
+export const TRIALS_J = 17
 
 export const ETF_MIX_SUBPERIODS: [string, string][] = [
   ['2018-01-01', '2020-12-31'],

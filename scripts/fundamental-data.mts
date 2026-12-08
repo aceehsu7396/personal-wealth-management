@@ -135,6 +135,9 @@ await finmind('TaiwanStockInfo', '')
 if (VALIDATION) {
   // The ETFs of 附錄 I (prices and dividends only).
   for (const etf of ETFS) for (const dataset of ['TaiwanStockPrice', 'TaiwanStockDividend']) await finmind(dataset, etf, '2005-01-01')
+  // The TAIEX and VIX for the market regime of 附錄 J.
+  await finmind('TaiwanStockPrice', 'TAIEX', '2012-01-01')
+  await finmind('USStockPrice', '^VIX', '2012-01-01')
 }
 for (const [i, code] of codes.entries()) {
   for (const dataset of DATASETS) await finmind(dataset, code, STARTS[dataset])

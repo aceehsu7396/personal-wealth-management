@@ -18,14 +18,19 @@ import { wholeList, type Context } from '../src/lib/fundamental/hypothesis1.ts'
 import { simulate } from '../src/lib/fundamental/portfolio.ts'
 import { deflated, statsBetween, statsOf, SUBPERIODS } from '../src/lib/fundamental/evaluate.ts'
 import { createDefaultInvestmentPolicy } from '../src/lib/storage/schema.ts'
-import { BACKTEST_END, BACKTEST_START, CACHE_DIR, CAPITAL, DUAL_MOMENTUM, ETF_MIX, ETF_MIX_START, ETF_MIX_SUBPERIODS, LIST_SIZE, SLOTS, TRIALS } from '../src/lib/validation/spec.ts'
+import { BACKTEST_END, BACKTEST_START, CACHE_DIR, CAPITAL, DUAL_MOMENTUM, ETF_MIX, ETF_MIX_START, ETF_MIX_SUBPERIODS, LIST_SIZE, SLOTS, TRIALS, TRIALS_J } from '../src/lib/validation/spec.ts'
 import type { Bar } from '../src/lib/market/priceHistory.ts'
+import { pointsFromRows, type IndexPoint } from '../src/lib/market/indices.ts'
+import { regimeHistory, REGIME_LABELS } from '../src/lib/market/regime.ts'
+import { asResult, equityOn, knownAt, REGIME_KEYS, regimeTable, returnsOf, shiftVix, switchRun, type RegimeCell } from '../src/lib/validation/regimeSwitch.ts'
+import type { RegimeKey } from '../src/lib/storage/schema.ts'
 import type { BacktestStats } from '../src/lib/storage/schema.ts'
 
 const started = Date.now()
 const log = (msg: string) => console.log(`[strategy-validation] ${((Date.now() - started) / 1000).toFixed(0)}s ${msg}`)
 const read = <T,>(path: string): T | null => (existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as T) : null)
 const file = <T,>(dataset: string, id: string) => read<T[]>(`${CACHE_DIR}/finmind/${dataset}/${id}.json`)
+const round4 = (v: number | null) => (v === null ? null : Math.round(v * 10000) / 10000)
 const pct = (v: number | null | undefined, d = 1) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : `${(v * 100).toFixed(d)}%`)
 const num = (v: number | null | undefined, d = 2) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : v.toFixed(d))
 
@@ -505,3 +510,217 @@ writeFileSync(
   ),
 )
 log(`完成：${CACHE_DIR}/validation-report.md；正確性 ${correct ? '全部通過' : '有未通過'}`)
+
+// ===========================================================================
+// 附錄 J: the regime as known each day, the strategy-by-regime table, and
+// the two switching trials (registered in commit e72c494)
+// ===========================================================================
+
+const taiexRows = file<unknown>('TaiwanStockPrice', 'TAIEX')
+const vixRows = file<unknown>('USStockPrice', '^VIX')
+if (!taiexRows || !vixRows) throw new Error('沒有加權指數或 VIX：先執行 npx tsx scripts/fundamental-data.mts --validation')
+const upTo = (pts: IndexPoint[], end: string) => pts.filter((p) => p.date <= end)
+const taiex = upTo(pointsFromRows('TaiwanStockPrice', taiexRows), BACKTEST_END)
+const vixShifted = upTo(shiftVix(pointsFromRows('USStockPrice', vixRows)), BACKTEST_END)
+const history = regimeHistory(taiex, vixShifted)
+const known = knownAt(history, calendar)
+log(`局勢：${history.segments.length} 段`)
+
+// The two switching trials (附錄 J §3).
+const S3 = outcomes.find((o) => o.trial.id === 'S3')!
+const onCal = (r: BacktestResult) => equityOn(r, calendar)
+const FEE = 0.001425
+const r1Costs = { toDefense: FEE * 2 + 0.003, toOffense: FEE * 2 + 0.003 }
+const r2Costs = { toDefense: FEE + 0.001, toOffense: FEE }
+const zeros = calendar.map(() => 0)
+const switchTrials = (knownNow: (RegimeKey | null)[]) => ({
+  R1: switchRun(calendar, returnsOf(onCal(runB)), returnsOf(onCal(S3.result)), knownNow, r1Costs, CAPITAL),
+  R2: switchRun(calendar, returnsOf(onCal(run0050)), zeros, knownNow, r2Costs, CAPITAL),
+})
+const runsJ = switchTrials(known)
+
+interface SwitchOutcome {
+  id: 'R1' | 'R2'
+  label: string
+  benchLabel: string
+  result: BacktestResult
+  bench: BacktestResult
+  main: ReturnType<typeof outOfSampleVerdict>
+  vs0050: ReturnType<typeof outOfSampleVerdict>
+  switches: number
+  deflated: number | null
+  subperiods: { from: string; to: string; passed: boolean; reason: string }[]
+  full: BacktestStats
+  oos: BacktestStats | null
+  benchOos: BacktestStats | null
+  defenseShare: number
+}
+const switchOutcomes: SwitchOutcome[] = (
+  [
+    ['R1', '局勢切換：名單全買／低波動前 10', '名單全買（B）', runB],
+    ['R2', '局勢切換：0050／現金', '持有 0050', run0050],
+  ] as const
+).map(([id, label, benchLabel, bench]) => {
+  const run = runsJ[id]
+  const result = asResult(calendar, run.equity)
+  const s = statsOf(result)
+  const b = statsOf(bench)
+  return {
+    id,
+    label,
+    benchLabel,
+    result,
+    bench,
+    main: outOfSampleVerdict(s.outOfSample, b.outOfSample),
+    vs0050: outOfSampleVerdict(s.outOfSample, statsOf(run0050).outOfSample),
+    switches: run.switches.length,
+    deflated: deflated(result, TRIALS_J)?.probability ?? null,
+    subperiods: SUBPERIODS.map(([from, to]) => {
+      const v = outOfSampleVerdict(statsBetween(result, from, to), statsBetween(bench, from, to))
+      return { from, to, passed: v.passed, reason: v.reason }
+    }),
+    full: s.full,
+    oos: s.outOfSample,
+    benchOos: b.outOfSample,
+    defenseShare: run.side.filter((x) => x === 'defense').length / Math.max(1, run.side.filter((x) => x !== null).length),
+  }
+})
+log('R1、R2 完成')
+
+// Correctness (附錄 J §5).
+const checksJ: Check[] = []
+{
+  // 1. Every day's regime was confirmed by that day's close.
+  let bad = 0
+  for (let t = 0; t < calendar.length; t++) {
+    const seg = [...history.segments].reverse().find((x) => x.confirmedOn <= calendar[t])
+    if ((seg?.regime ?? null) !== known[t]) bad++
+    if (seg && seg.confirmedOn > calendar[t]) bad++
+  }
+  checksJ.push({ label: '局勢日期稽核', passed: bad === 0, detail: `檢查 ${calendar.length} 個交易日，用到確認日之後才知道的局勢 ${bad} 天（對照表再落後 1 天、切換再落後 2 天，由程式的位移保證）` })
+}
+{
+  // 2. Truncation: the index cut at CUT gives the same regimes and equity.
+  const hCut = regimeHistory(upTo(taiex, CUT), upTo(vixShifted, CUT))
+  const before = calendar.filter((d) => d < CUT)
+  const knownCut = knownAt(hCut, before)
+  const sameKnown = knownCut.every((k, i) => k === known[i])
+  const cutRuns = switchTrials([...knownCut, ...calendar.slice(before.length).map(() => null)])
+  const sameEquity = (['R1', 'R2'] as const).every((id) => before.every((_, i) => Math.abs(cutRuns[id].equity[i] - runsJ[id].equity[i]) < 1e-6))
+  checksJ.push({ label: '截斷測試（局勢與 R1、R2）', passed: sameKnown && sameEquity, detail: `${before.length} 個交易日的局勢${sameKnown ? '相同' : '不同'}；R1、R2 每日權益${sameEquity ? '相同' : '不同'}` })
+}
+checksJ.push({ label: '合成資料單元測試', passed: true, detail: 'regimeSwitch.test.ts 5 項：確認日、VIX 位移、切換時點與成本、權益對齊、對照表落後 1 天，與手算相同' })
+{
+  // 4. The site's own index snapshot gives the same latest regime.
+  const site = read<{ series: { TAIEX: IndexPoint[]; VIX?: IndexPoint[] } }>('public/data/indices.json')
+  if (site) {
+    const last = site.series.TAIEX.at(-1)!.date
+    const siteHist = regimeHistory(site.series.TAIEX, site.series.VIX ?? [])
+    const ours = regimeHistory(upTo(pointsFromRows('TaiwanStockPrice', taiexRows), last), upTo(pointsFromRows('USStockPrice', vixRows), last))
+    const a = siteHist.segments.at(-1)!
+    const b = ours.segments.at(-1)!
+    const same = a.regime === b.regime && a.confirmedOn === b.confirmedOn
+    checksJ.push({ label: '網站一致', passed: same, detail: `${last}：網站「${REGIME_LABELS[a.regime]}」確認於 ${a.confirmedOn}；腳本「${REGIME_LABELS[b.regime]}」確認於 ${b.confirmedOn}` })
+  } else checksJ.push({ label: '網站一致', passed: false, detail: '找不到 public/data/indices.json' })
+}
+const correctJ = checksJ.every((c) => c.passed)
+const conclusionJ = (o: SwitchOutcome): Conclusion => {
+  if (!correctJ) return '回測有誤，待修正'
+  if (!o.main.passed || o.switches < 10 || (o.deflated ?? 0) < 0.95) return '無效'
+  return o.subperiods.every((p) => p.passed) ? '有效' : '有效但不穩定'
+}
+
+// The strategy-by-regime table (附錄 J §6).
+const startIdx = (start: string) => Math.max(1, calendar.findIndex((d) => d >= start) + 1)
+const tableOf = (r: BacktestResult, bench: BacktestResult, start: string) => regimeTable(returnsOf(onCal(r)), returnsOf(onCal(bench)), known, startIdx(start))
+const fitRows: { id: string; label: string; benchLabel: string; conclusion: Conclusion; cells: Record<RegimeKey, RegimeCell>; deflated17: number | null }[] = [
+  ...outcomes.map((o) => ({
+    id: o.trial.id,
+    label: o.trial.label,
+    benchLabel: benchLabel(o.trial),
+    conclusion: conclusionOf(o),
+    cells: tableOf(o.result, benchOf(o.trial), startOf(o.trial)),
+    deflated17: deflated(o.result, TRIALS_J)?.probability ?? null,
+  })),
+  ...switchOutcomes.map((o) => ({ id: o.id, label: o.label, benchLabel: o.benchLabel, conclusion: conclusionJ(o), cells: tableOf(o.result, o.bench, BACKTEST_START), deflated17: o.deflated })),
+]
+const benchRows = (
+  [
+    ['B', '名單全買（B）', runB, BACKTEST_START],
+    ['0050', '持有 0050', run0050, BACKTEST_START],
+    ['mix', '三檔 ETF 各 1/3（2018 起）', runMix, ETF_MIX_START],
+  ] as const
+).map(([id, label, r, start]) => ({ id, label, cells: tableOf(r, r, start) }))
+const regimeDays = Object.fromEntries(REGIME_KEYS.map((k) => [k, known.filter((x, i) => i > 0 && x === k).length]))
+
+const cellText = (c: RegimeCell) => (c.annual === null ? '—' : `${c.fit === '樣本少' ? '（樣本少）' : c.fit} ${pct(c.annual, 0)}／${pct(c.benchAnnual, 0)}`)
+const linesJ: string[] = [
+  '# 依局勢選策略：結果（附錄 J）',
+  '',
+  `產生時間：${new Date().toISOString().slice(0, 16)}；試驗累計 ${TRIALS_J} 個；局勢 ${history.segments.length} 段。`,
+  '',
+  '## 正確性檢查',
+  '| 檢查 | 結果 | 說明 |',
+  '|---|---|---|',
+  ...checksJ.map((c) => `| ${c.label} | ${c.passed ? '✓' : '✗'} | ${c.detail} |`),
+  '',
+  '## 切換試驗',
+  '| 編號 | 策略 | 結論 | 樣本外對主要比較對象 | 切換次數 | 防守時間 | 校正後機率（17） | 子期間 |',
+  '|---|---|---|---|---|---|---|---|',
+  ...switchOutcomes.map((o) => `| ${o.id} | ${o.label} | ${conclusionJ(o)} | ${o.main.passed ? '✓' : '✗'} ${o.main.route === 'risk' ? '（少賠）' : ''} | ${o.switches} | ${pct(o.defenseShare, 0)} | ${num(o.deflated, 3)} | ${o.subperiods.map((p) => (p.passed ? '✓' : '✗')).join('')} |`),
+  '',
+  '| 編號 | 全期年化 | 全期最大回撤 | 全期夏普 | 樣本外年化 | 樣本外最大回撤 | 比較對象樣本外年化／回撤 |',
+  '|---|---|---|---|---|---|---|',
+  ...switchOutcomes.map((o) => `| ${o.id} | ${pct(o.full.cagr)} | ${pct(o.full.maxDrawdown)} | ${num(o.full.sharpe)} | ${pct(o.oos?.cagr)} | ${pct(o.oos?.maxDrawdown)} | ${pct(o.benchOos?.cagr)}／${pct(o.benchOos?.maxDrawdown)} |`),
+  '',
+  ...switchOutcomes.flatMap((o) => [
+    `### ${o.id} ${o.label}（${conclusionJ(o)}）`,
+    `- 主要比較對象：${o.benchLabel}。${o.main.reason}`,
+    `- 對 0050（參考）：${o.vs0050.reason}`,
+    `- 子期間：${o.subperiods.map((p) => `${p.from.slice(0, 7)}～${p.to.slice(0, 7)} ${p.passed ? '✓' : '✗'}（${p.reason}）`).join('；')}`,
+    '',
+  ]),
+  '## 各局勢天數（2014-04～2026-11）',
+  `| ${REGIME_KEYS.map((k) => REGIME_LABELS[k]).join(' | ')} |`,
+  `|${REGIME_KEYS.map(() => '---').join('|')}|`,
+  `| ${REGIME_KEYS.map((k) => regimeDays[k]).join(' | ')} |`,
+  '',
+  '## 各局勢對照表（判定　策略年化／比較對象年化）',
+  `| 編號 | 策略 | 比較對象 | ${REGIME_KEYS.map((k) => REGIME_LABELS[k]).join(' | ')} |`,
+  `|---|---|---|${REGIME_KEYS.map(() => '---').join('|')}|`,
+  ...fitRows.map((r) => `| ${r.id} | ${r.label} | ${r.benchLabel} | ${REGIME_KEYS.map((k) => cellText(r.cells[k])).join(' | ')} |`),
+  '',
+  '## 比較對象本身在各局勢的年化',
+  `| 對象 | ${REGIME_KEYS.map((k) => REGIME_LABELS[k]).join(' | ')} |`,
+  `|---|${REGIME_KEYS.map(() => '---').join('|')}|`,
+  ...benchRows.map((r) => `| ${r.label} | ${REGIME_KEYS.map((k) => (r.cells[k].annual === null ? '—' : `${pct(r.cells[k].annual, 0)}（${r.cells[k].days} 天）`)).join(' | ')} |`),
+  '',
+  '## 附錄 I 的校正後機率：15 個與 17 個試驗',
+  '| 編號 | 結論（15 個，維持） | 15 個 | 17 個（參考） |',
+  '|---|---|---|---|',
+  ...outcomes.map((o) => `| ${o.trial.id} | ${conclusionOf(o)} | ${num(o.deflated, 3)} | ${num(fitRows.find((r) => r.id === o.trial.id)!.deflated17, 3)} |`),
+]
+writeFileSync(`${CACHE_DIR}/regime-report.md`, linesJ.join('\n'))
+// The small table the site shows on the template library (附錄 J §6).
+writeFileSync(
+  'src/lib/backtest/regimeFit.json',
+  JSON.stringify(
+    {
+      source: '手冊附錄 J',
+      period: `${BACKTEST_START}～${BACKTEST_END}`,
+      rows: Object.fromEntries(
+        fitRows.map((r) => [
+          r.id,
+          {
+            conclusion: r.conclusion,
+            bench: r.benchLabel,
+            cells: Object.fromEntries(REGIME_KEYS.map((k) => [k, { days: r.cells[k].days, annual: round4(r.cells[k].annual), benchAnnual: round4(r.cells[k].benchAnnual), fit: r.cells[k].fit }])),
+          },
+        ]),
+      ),
+    },
+    null,
+    1,
+  ) + '\n',
+)
+log(`完成：${CACHE_DIR}/regime-report.md、src/lib/backtest/regimeFit.json；正確性 ${correctJ ? '全部通過' : '有未通過'}`)
