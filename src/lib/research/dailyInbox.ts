@@ -2,6 +2,7 @@ import type { PaperAccount, StockThesis, StrategyComparison, TradingStrategy } f
 import { findDuplicate } from '../backtest/cardGroups'
 import { cardDraftOf, entryLabel, reliablePass } from '../backtest/comparisonCard'
 import { qualifies, type DailyItem, type DailyRun } from './dailyResearch'
+import { failedKey } from '../backtest/strategyProfiles'
 
 // 今日研究 on the research page: each stock of the day's run as one row
 // with its three checks, 體檢 → 回測 → 虛擬, so a stock that passed goes to
@@ -24,6 +25,9 @@ export interface InboxPass {
   // parameters and symbol), and its paper account if it has joined.
   card?: TradingStrategy
   account?: PaperAccount
+  // The strategy failed validation (handbook 附錄 I): shown for reference,
+  // not offered for paper trading.
+  failed: boolean
 }
 
 export interface InboxRow {
@@ -36,13 +40,20 @@ export interface InboxRow {
 
 const pct = (v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : `${(v * 100).toFixed(1)}%`)
 
-function testOf(item: DailyItem, passes: InboxPass[]): InboxRow['test'] {
+function testOf(item: DailyItem, all: InboxPass[]): InboxRow['test'] {
+  let passes = all
   if (!item.auto) return { tone: 'muted', text: '沒有體檢，未回測' }
   if (!qualifies(item.rating)) return { tone: 'muted', text: '未達留意，未回測' }
   const c = item.comparison
   if (!c) return item.error?.startsWith('回測失敗') ? { tone: 'warn', text: '回測失敗，稍後的排程會補跑' } : { tone: 'muted', text: '尚未回測' }
   const hold = c.rows.find((r) => r.entry.template === 'buy_hold')?.stats?.outOfSample?.cagr
+  const valid = passes.filter((p) => !p.failed)
+  if (passes.length > 0 && valid.length === 0) {
+    const oos = passes[0].row.stats?.outOfSample?.cagr
+    return { tone: 'warn', text: `${passes[0].label} 樣本外 ${pct(oos)} vs 持有 ${pct(hold)}：這個策略未通過驗證，僅供參考` }
+  }
   if (passes.length > 0) {
+    passes = valid
     const best = passes[0].row
     const oos = best.stats?.outOfSample?.cagr
     // Passed on risk (smaller drawdown, better Sharpe) while earning less.
@@ -64,10 +75,10 @@ export function inboxRows(run: DailyRun, ctx: { theses: StockThesis[]; strategie
           .sort((a, b) => (b.stats?.outOfSample?.cagr ?? -Infinity) - (a.stats?.outOfSample?.cagr ?? -Infinity))
           .map((row) => {
             const card = findDuplicate(ctx.strategies, cardDraftOf({ ...c, id: '', createdAt: '' }, row, [], 1, ''))
-            return { row, label: entryLabel(row.entry), card, account: card && ctx.accounts.find((a) => a.strategyId === card.id) }
+            return { row, label: entryLabel(row.entry), card, account: card && ctx.accounts.find((a) => a.strategyId === card.id), failed: failedKey(row.entry.key) }
           })
       : []
-    const group: InboxGroup = !item.auto || !qualifies(item.rating) ? 'below' : passes.length > 0 ? 'ready' : 'tested'
+    const group: InboxGroup = !item.auto || !qualifies(item.rating) ? 'below' : passes.some((p) => !p.failed) ? 'ready' : 'tested'
     return { item, group, thesis, test: testOf(item, passes), passes }
   })
 }

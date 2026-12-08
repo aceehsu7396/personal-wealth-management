@@ -50,6 +50,15 @@ describe('今日研究 rows', () => {
     expect(inboxRows(lower, { theses: [], strategies: [], accounts: [] })[0].test.text).toBe('✓ 均線 樣本外 4.0% vs 持有 6.0%・以少賠通過')
   })
 
+  it('shows a strategy that failed validation for reference only', () => {
+    // chip_flow is 外資籌碼濾網, failed in handbook 附錄 I (S1).
+    const failed: DailyRun = { ...run, items: [{ ...run.items[0], comparison: comparison('TW:1102', [hold, row('chip_flow', 'chip_flow', true, 0.2)]) }] }
+    const [r] = inboxRows(failed, { theses: [], strategies: [], accounts: [] })
+    expect(r.group).toBe('tested')
+    expect(r.passes[0].failed).toBe(true)
+    expect(r.test).toEqual({ tone: 'warn', text: 'chip_flow 樣本外 20.0% vs 持有 6.0%：這個策略未通過驗證，僅供參考' })
+  })
+
   it('says why the others are not ready', () => {
     expect(rows.slice(1).map((r) => r.test.text)).toEqual(['有範本通過，但交易少於 20 筆，證據不足', '✗ 沒有範本在樣本外勝過持有', '回測失敗，稍後的排程會補跑', '未達留意，未回測'])
   })

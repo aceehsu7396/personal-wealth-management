@@ -5,6 +5,7 @@ import { ASSISTANT_KIND_LABELS, NEAR_STOP, adviceAnchor, OUTCOME_LABELS, adviceS
 import { coachPrompt } from '../../lib/ai/prompts/agents'
 import { PromptPanel } from '../ai/PromptPanel'
 import { formatSymbol } from '../../lib/backtest/templates'
+import { cardProfile } from '../../lib/backtest/library'
 import { ADVICE_LABELS, Badge, Disclosure, type Tone } from '../ui'
 import { inputClass } from '../forms/FormField'
 
@@ -203,17 +204,24 @@ export function PaperAssistant(ctx: Ctx) {
   const ex = executionOf(account)
   const summary = adviceSummary(items)
   const week = weeklyReview(account, ctx.today)
+  const control = cardProfile(strategy)?.status === '未通過'
 
   return (
     <div className="mt-4 rounded-md border border-gray-200 p-4 dark:border-gray-700">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">進出場助手</h3>
         <span className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+          {control && <Badge tone="warn">對照組</Badge>}
           <Badge tone={backtestPassed ? 'good' : 'warn'}>{backtestPassed ? '回測已通過' : '回測未通過'}</Badge>
           {regime ? `局勢「${regime.label}」・部位倍數 ${regime.multiplier}` : '局勢資料未載入（部位倍數以 1 計）'}
           {snap && `・資料日期 ${snap.date}`}
         </span>
       </div>
+      {control && (
+        <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
+          對照組：這個策略未通過驗證（{cardProfile(strategy)!.basis}）。結果用來和通過的策略對照，不作為實單依據。
+        </p>
+      )}
       {!backtestPassed && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">「{strategy.name}」還沒有通過回測：可以照練，但這張卡的虛擬交易結果不能用來解鎖實單。</p>}
 
       {!snap ? (

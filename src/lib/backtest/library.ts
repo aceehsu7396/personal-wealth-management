@@ -1,8 +1,8 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo } from 'react'
 import type { CompareEntry, LibraryTemplate, TradingStrategy } from '../storage/schema'
 import { useAppStore } from '../storage/appStore'
 import { STARTER_STRATEGIES } from './starterStrategies'
-import { profileOf } from './strategyProfiles'
+import { profileOf, type StrategyProfile } from './strategyProfiles'
 import LOW_VOL_POOL from './lowVolPool.json'
 import { DEFAULT_COMPARE_SET } from './compare'
 import { STRATEGY_TEMPLATES, defaultParams, resolveParams } from './templates'
@@ -57,7 +57,9 @@ export const WEEKLY_COMPARE_SET: CompareEntry[] = WEEKLY_TEMPLATES.map((t) => ({
 
 // The built-in library. A starter matching a comparison entry takes the
 // entry's key as id, so earlier comparisons still line up row by row.
-export function builtInLibrary(): LibraryTemplate[] {
+// Templates that failed validation (handbook 附錄 I) start unticked; the
+// daily research still runs them (keepFailed) to show their results.
+export function builtInLibrary(opts: { keepFailed?: boolean } = {}): LibraryTemplate[] {
   const out: LibraryTemplate[] = STARTER_STRATEGIES.map(({ id, card: { riskPerTradePercent: _risk, ...card }, suits, risk }) => ({
     ...card,
     id,
@@ -76,6 +78,10 @@ export function builtInLibrary(): LibraryTemplate[] {
   for (const e of WEEKLY_COMPARE_SET) out.push({ ...fromEntry(e, `weekly:${e.key}`), ...WEEKLY_SUITS[e.key] })
   // Rotation joins comparisons of two or more symbols.
   for (const t of out) if (STRATEGY_TEMPLATES[t.template].multiSymbol) t.inCompare = true
+  for (const t of out) {
+    t.validationSeen = true
+    if (!opts.keepFailed && profileOf(t).status === '未通過') t.inCompare = false
+  }
   return out
 }
 
@@ -90,7 +96,25 @@ export function defaultLibrary(compareSet?: CompareEntry[]): LibraryTemplate[] {
     if (match) match.inCompare = true
     else lib.push({ ...fromEntry(e), builtIn: undefined })
   }
+  for (const t of lib) if (t.builtIn && profileOf(t).status === '未通過') t.inCompare = false
   return lib
+}
+
+// The saved library before validation (2026-12-09): the built-ins that
+// failed leave comparisons once; ticking one again later stays.
+const needsValidationUntick = (t: LibraryTemplate) => !!t.builtIn && !t.validationSeen
+export function untickFailed(library: LibraryTemplate[]): LibraryTemplate[] {
+  return library.map((t) => (needsValidationUntick(t) ? { ...t, validationSeen: true, inCompare: profileOf(t).status === '未通過' ? false : t.inCompare } : t))
+}
+
+// A strategy card's validation, from the built-in it matches: the same
+// template and parameters, or else a failed built-in of its template.
+export function cardProfile(card: Pick<TradingStrategy, 'template' | 'params'>): StrategyProfile | null {
+  const lib = builtInLibrary()
+  const same = lib.find((t) => t.template === card.template && JSON.stringify(resolveParams(t.template, t.params)) === JSON.stringify(resolveParams(card.template, card.params)))
+  if (same) return profileOf(same)
+  const family = lib.find((t) => t.template === card.template && profileOf(t).status === '未通過')
+  return family ? profileOf(family) : null
 }
 
 // Built-ins rewritten after release (2026-12-08: 附錄 I results), offered
@@ -148,6 +172,10 @@ export function useLibrary(): { library: LibraryTemplate[]; save: (library: Libr
   const compareSet = useAppStore((s) => s.compareSet)
   const save = useAppStore((s) => s.setStrategyLibrary)
   const library = useMemo(() => stored ?? defaultLibrary(compareSet), [stored, compareSet])
+  // Once (2026-12-09): a saved library unticks what failed validation.
+  useEffect(() => {
+    if (stored && stored.some(needsValidationUntick)) save(untickFailed(stored))
+  }, [stored, save])
   return { library, save }
 }
 

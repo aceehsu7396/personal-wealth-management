@@ -41,6 +41,7 @@ export function DailyInbox({ run, onOpenThesis }: { run: DailyRun; onOpenThesis:
           ✓ 已加入：{p.label}
         </Link>
       )
+    if (p.failed) return <span className={muted}>{p.label}：未通過驗證，僅供參考</span>
     if (!p.card) return <span className={muted}>{p.label}：策略卡已刪除或停用</span>
     // The first strategy of a market asks for the pool's capital on the paper page.
     if (needsFund(accounts, marketOfSymbols(symbols), funds))

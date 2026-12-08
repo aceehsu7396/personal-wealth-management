@@ -109,7 +109,7 @@ async function prices(symbol: string, code: string, start: string, end: string) 
 async function compare(code: string, name: string, end = today) {
   const symbol = `TW:${code}`
   const start = isoDaysAgo(end, YEARS)
-  const entries = compareEntriesOf(builtInLibrary(), 1)
+  const entries = compareEntriesOf(builtInLibrary({ keepFailed: true }), 1)
   const data = await prices(symbol, code, start, end)
   let chips
   if (entries.some((e) => STRATEGY_TEMPLATES[e.template].chipData)) {

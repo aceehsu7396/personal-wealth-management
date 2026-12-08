@@ -1,6 +1,7 @@
 import type { BacktestRun, LibraryTemplate, StockThesis, StrategyComparison, TradingStrategy } from '../storage/schema'
 import { findDuplicate } from '../backtest/cardGroups'
 import { cardDraftOf, reliablePass, runDraftOf } from '../backtest/comparisonCard'
+import { failedKey } from '../backtest/strategyProfiles'
 import type { StockRow } from '../screener/stockData'
 import { applyScreen, PRESET_SCREENS, type PresetScreen } from '../screener/screens'
 import type { AutoResearch } from './autoResearch'
@@ -205,7 +206,8 @@ export function applyDailyRun(
   let strategies = data.tradingStrategies
   let runs = data.backtestRuns
   for (const c of added) {
-    for (const row of c.rows.filter(reliablePass)) {
+    // Strategies that failed validation (附錄 I) only show their results.
+    for (const row of c.rows.filter((r) => reliablePass(r) && !failedKey(r.entry.key))) {
       const note = `每日自動研究（${c.auto?.screen}，${run.date}）建立：樣本外通過、交易 ${row.stats?.full.trades} 筆。${row.verdictReason}`
       const draft = cardDraftOf(c, row, cards.library, cards.riskPercent, note)
       if (findDuplicate(strategies, draft)) continue

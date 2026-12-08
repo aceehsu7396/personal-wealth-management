@@ -767,6 +767,8 @@ export const LibraryTemplateSchema = z.object({
   // The built-in revision it was taken from (missing = 1), so a newer one
   // can be offered.
   rev: z.number().int().optional(),
+  // Seen after validation (2026-12-09): failed built-ins were unticked once.
+  validationSeen: z.boolean().optional(),
 })
 export type LibraryTemplate = z.infer<typeof LibraryTemplateSchema>
 

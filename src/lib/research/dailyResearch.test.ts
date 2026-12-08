@@ -196,7 +196,8 @@ describe('applyDailyRun', () => {
       deflatedProbability: null,
       avgR: null,
     })
-    const c = { ...comparison('TW:2330'), rows: [row('ok', true, 25), row('few', true, 5), row('fail', false, 40), row('buy_hold', null, 1, 'benchmark')] }
+    // donchian failed validation (附錄 I S5): no card even when it passes here.
+    const c = { ...comparison('TW:2330'), rows: [row('ok', true, 25), row('few', true, 5), row('fail', false, 40), row('donchian', true, 50), row('buy_hold', null, 1, 'benchmark')] }
     const run: DailyRun = { date: '2026-11-21', skipped: [], items: [{ screenId: 'large', screenName: '大型權值', code: '2330', name: '台積電', auto: auto('z'), rating: 'strong', comparison: c }] }
     const out = applyDailyRun(data({}), run, 'now', newId, cards)
     expect(out.tradingStrategies.map((s) => s.name)).toEqual(['ok・2330'])

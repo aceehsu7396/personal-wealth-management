@@ -83,6 +83,15 @@ export function profileOf(t: Pick<LibraryTemplate, 'builtIn'>): StrategyProfile 
   return (t.builtIn && STRATEGY_PROFILES[t.builtIn]) || MINE
 }
 
+// The profile of a comparison entry, by its library key (a starter's id,
+// or a comparison or weekly template's key); a key of the trader's own is
+// unvalidated.
+export function profileOfKey(key: string): StrategyProfile {
+  return STRATEGY_PROFILES[key] ?? STRATEGY_PROFILES[`compare:${key}`] ?? STRATEGY_PROFILES[`weekly:${key}`] ?? MINE
+}
+
+export const failedKey = (key: string) => profileOfKey(key).status === '未通過'
+
 export function regimeRowOf(p: StrategyProfile): RegimeRow | null {
   return p.trial ? (REGIME_FIT.rows[p.trial] ?? null) : null
 }
