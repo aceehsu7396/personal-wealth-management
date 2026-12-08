@@ -44,7 +44,11 @@ export async function loadPriceData(
   for (const symbol of symbols) {
     const cached = loadSeries(symbol)
     const { market, code } = parseSymbol(symbol)
-    const current = !!upTo && market === 'TW' && (cached?.bars.at(-1)?.date ?? '') >= upTo
+    // The kept months must also reach back far enough: a series kept for a
+    // card that needs a shorter history gets the missing months for a
+    // longer one (a stock listed later has those months, empty).
+    const reaches = !!cached && cached.months.some((m) => m <= warmupStart(start).slice(0, 7))
+    const current = !!upTo && market === 'TW' && reaches && (cached?.bars.at(-1)?.date ?? '') >= upTo
     if (cached?.source === 'csv' || current) {
       out[symbol] = seriesForBacktest(cached!).bars
     } else if (market === 'TW') {

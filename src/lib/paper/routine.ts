@@ -4,7 +4,7 @@ import { fetchLatestTwseBar, fetchTwseBarsSince, isoDaysAgo, TWSE_REQUEST_GAP_MS
 import { fetchDataset } from '../research/finmind'
 import { symbolStatus } from '../backtest/engine'
 import { loadChipData, loadPriceData } from '../backtest/data'
-import { STRATEGY_TEMPLATES, dataNeedsOf, formatSymbol, type ExtraKind } from '../backtest/templates'
+import { STRATEGY_TEMPLATES, dataNeedsOf, formatSymbol, resolveParams, type ExtraKind } from '../backtest/templates'
 import { loadExtraData } from '../backtest/extraData'
 import { updatePrices, type Quote } from './paperAccount'
 import { assistantItems, withSnapshot } from './assistant'
@@ -134,10 +134,20 @@ export interface AdviceInput {
   due?: string
 }
 
+// Where the live check's history starts (before the 15-month warm-up):
+// a year back, except the templates that need only their volatility window
+// (low volatility, 250 days): from today, about 15 months in all, half the
+// monthly downloads of a new symbol.
+const VOL_ONLY: ReadonlySet<string> = new Set(['low_vol_rotation', 'risk_parity'])
+export function historyFrom(strategy: Pick<TradingStrategy, 'template' | 'params'>, today: string): string {
+  const volDays = resolveParams(strategy.template, strategy.params).volDays ?? Infinity
+  return VOL_ONLY.has(strategy.template) && volDays <= 270 ? today : isoDaysAgo(today, 1)
+}
+
 // Today's suggestions for an account (handbook 10 §7), saved on it.
 export async function adviseAccount({ account, strategy, policy, regime, today, onStep, weeklyDecisionDay, accounts, funds, due }: AdviceInput, deps: RoutineDeps = defaultDeps): Promise<PaperAccount> {
   const symbols = [...new Set([...strategy.symbols, ...account.positions.map((p) => p.symbol)])]
-  const data = await deps.loadPriceData(symbols, isoDaysAgo(today, 1), today, (p) => onStep(`下載 ${formatSymbol(p.symbol)} ${p.done}/${p.total}`), due)
+  const data = await deps.loadPriceData(symbols, historyFrom(strategy, today), today, (p) => onStep(`下載 ${formatSymbol(p.symbol)} ${p.done}/${p.total}`), due)
   const held = Object.fromEntries(account.positions.map((p) => [p.symbol, { shares: p.shares, openedAt: p.openedAt }]))
   // Chip rows FinMind could not bring up to date: the suggestion says so.
   const staleChips: Record<string, string> = {}

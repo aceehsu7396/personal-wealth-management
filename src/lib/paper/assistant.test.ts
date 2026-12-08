@@ -318,3 +318,27 @@ describe('symbolAdvice', () => {
     expect(adviceAnchor('a1', 'TW:2330')).toBe('advice-a1-TW-2330')
   })
 })
+
+describe('strategies validated without a stop (附錄 I S3)', () => {
+  const lowVol = { ...strategy('low_vol_rotation', { volDays: 250, topK: 10 }), symbols: ['TW:1111', 'TW:2222'] }
+  const status = (symbol: string, state: 'enter' | 'hold') => ({ symbol, date: '2026-12-31', close: 100, atr: 2, state, reading: '排名第 1 名' }) as Parameters<typeof assistantItems>[0]['statuses'][number]
+
+  it('buys an equal 1/K slot with no stop', () => {
+    const [item] = assistantItems({ strategy: lowVol, account: account(), statuses: [status('TW:1111', 'enter')], data: {}, policy })
+    // 1,000,000 ÷ 10 = 100,000 at 100 → 1,000 shares; no stop at all.
+    expect(item).toMatchObject({ kind: 'enter', side: 'buy', shares: 1000 })
+    expect(item.stopLoss).toBeUndefined()
+    expect(item.stopEstimate).toBeUndefined()
+    expect(item.basis[0]).toContain('不設停損')
+  })
+
+  it('holds without asking for a stop, and lets the order through without one', () => {
+    const pos = { symbol: 'TW:1111', name: 'x', shares: 1000, avgCost: 100, lastPrice: 100, lastPriceDate: '2026-12-31', openedAt: '2026-11-30' }
+    const [item] = assistantItems({ strategy: lowVol, account: account([pos]), statuses: [status('TW:1111', 'hold')], data: {}, policy })
+    expect(item.kind).toBe('hold')
+    const checks = orderChecks({ side: 'buy', price: 100, shares: 1000, date: '2026-12-31', today: '2026-12-31', account: account(), policy, strategy: lowVol, backtestPassed: true })
+    expect(checks.filter((c) => c.level === 'required').every((c) => c.passed)).toBe(true)
+    const tooBig = orderChecks({ side: 'buy', price: 100, shares: 2000, date: '2026-12-31', today: '2026-12-31', account: account(), policy, strategy: lowVol, backtestPassed: true })
+    expect(tooBig.some((c) => c.level === 'required' && !c.passed && c.text.includes('1/10'))).toBe(true)
+  })
+})

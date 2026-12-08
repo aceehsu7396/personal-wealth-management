@@ -1,7 +1,7 @@
 import type { Bar } from '../market/priceHistory'
 import type { AssistantItem, AssistantKind, InvestmentPolicy, PaperAccount, PaperFunds, PlanAdvice, SignalOutcome, TradingStrategy } from '../storage/schema'
 import type { SymbolStatus } from '../backtest/engine'
-import { resolveParams } from '../backtest/templates'
+import { resolveParams, STRATEGY_TEMPLATES } from '../backtest/templates'
 import { riskLimitOf } from '../calculations/preTradeChecklist'
 import { STOP_ATR_MULTIPLE } from '../research/signals'
 import { allows, type RegimeContext } from '../market/regime'
@@ -78,6 +78,31 @@ export function stopWidth(strategy: Pick<TradingStrategy, 'template' | 'params'>
   return { k: STOP_ATR_MULTIPLE, protective: true }
 }
 
+// Strategies validated without a stop (handbook 附錄 I S3): no stop is
+// suggested or required, and each name gets an equal 1/K slot.
+export const ruleHasNoStop = (strategy?: Pick<TradingStrategy, 'template'>) => !!strategy && !!STRATEGY_TEMPLATES[strategy.template].noStop
+
+// Shares for an equal slot of the trading capital (1/K, times the regime
+// multiplier), within the pool's cash and the single-position limit.
+export function slotShares(input: { price: number; equity: number; cash: number; slots: number; policy: InvestmentPolicy; multiplier?: number }): { shares: number; basis: string[] } {
+  const { price, equity, cash, slots, policy } = input
+  const multiplier = input.multiplier ?? 1
+  const slot = (equity / Math.max(slots, 1)) * multiplier
+  const singleShare = Math.min(1, policy.maxSinglePositionPercent / Math.max(policy.satellitePercent, 1))
+  const caps = [
+    { label: '可用現金', shares: Math.floor(cash / (price * 1.002)) },
+    { label: `單一部位上限（權益 × ${pct(singleShare)}）`, shares: Math.floor((equity * singleShare) / price) },
+  ]
+  const sized = Math.floor(slot / price)
+  const tightest = caps.reduce((a, b) => (b.shares < a.shares ? b : a))
+  const shares = Math.max(0, Math.min(sized, tightest.shares))
+  const basis = [
+    `不設停損（附錄 I 驗證的規則沒有停損），每檔等額：總資金 ${money(equity)} ÷ ${slots} 檔${multiplier !== 1 ? ` × 局勢部位倍數 ${multiplier}` : ''} = ${money(slot)}，可買 ${sized.toLocaleString()} 股`,
+  ]
+  if (tightest.shares < sized) basis.push(`受「${tightest.label}」限制，取 ${tightest.shares.toLocaleString()} 股`)
+  return { shares, basis }
+}
+
 export interface PaperSizeInput {
   price: number
   stop: number
@@ -145,6 +170,8 @@ export interface AssistantInput {
 // a broken stop, a stop to raise (or set), a stop close by, then hold.
 export function assistantItems({ strategy, account, statuses, data, policy, regime, accounts, funds }: AssistantInput): AssistantItem[] {
   const { k, protective } = stopWidth(strategy, regime)
+  const noStop = ruleHasNoStop(strategy)
+  const slots = resolveParams(strategy.template, strategy.params).topK ?? 1
   const sleeve = sleeveOf(others(account, accounts), account.market, funds)
   const equity = sleeve.capital
   let cash = sleeve.cash
@@ -161,7 +188,7 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
       outcome: 'pending' as const,
       ...(st.decidesOn ? { decidesOn: st.decidesOn } : {}),
       ...(st.levels ? { levels: st.levels } : {}),
-      ...(!p && st.atr ? { stopEstimate: round2(st.close - k * st.atr) } : {}),
+      ...(!p && st.atr && !noStop ? { stopEstimate: round2(st.close - k * st.atr) } : {}),
     }
     if (p) {
       const stop = p.stopLoss
@@ -171,6 +198,10 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
       }
       if (stop !== undefined && st.close <= stop) {
         out.push({ ...base, kind: 'stop_hit', basis: [`收盤 ${st.close} 已跌破停損 ${stop}；更新收盤價時若盤中觸及會自動賣出`] })
+        continue
+      }
+      if (noStop && stop === undefined) {
+        out.push({ ...base, kind: st.state === 'no_data' ? 'no_data' : 'hold', basis: ['不設停損（附錄 I 驗證的規則）：每月調整時跌出名單才賣出'] })
         continue
       }
       if (stop === undefined && st.atr) {
@@ -193,6 +224,12 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
     }
     if (st.state !== 'enter') {
       out.push({ ...base, kind: st.state === 'exit' || st.state === 'hold' ? 'wait' : st.state })
+      continue
+    }
+    if (noStop) {
+      const size = slotShares({ price: st.close, equity, cash, slots, policy, multiplier: regime?.multiplier })
+      cash -= size.shares * st.close
+      out.push({ ...base, kind: 'enter', side: 'buy', shares: size.shares, basis: size.basis })
       continue
     }
     if (!st.atr) {
@@ -245,7 +282,17 @@ export function orderChecks(input: OrderCheckInput): OrderCheck[] {
   if (side === 'sell') return out
   const sleeve = sleeveOf(others(account, input.accounts), account.market, input.funds)
   const hasStop = stopLoss !== undefined && stopLoss > 0 && stopLoss < price
-  out.push({ level: 'required', text: hasStop ? `已設停損 ${stopLoss}` : '買進必須設停損，且低於買進價', passed: hasStop })
+  if (ruleHasNoStop(strategy) && !hasStop) {
+    // The validated rules have no stop: an equal 1/K slot instead.
+    const slots = resolveParams(strategy!.template, strategy!.params).topK ?? 1
+    const share = sleeve.capital > 0 ? (shares * price) / sleeve.capital : Infinity
+    out.push({ level: 'required', text: '這個策略依驗證的規則不設停損，每月調整時跌出名單才賣出', passed: true })
+    out.push({
+      level: 'required',
+      text: `部位金額占總資金 ${(share * 100).toFixed(1)}%（每檔額度 1/${slots} = ${(100 / slots).toFixed(1)}%）`,
+      passed: share <= 1 / slots + 0.005,
+    })
+  } else out.push({ level: 'required', text: hasStop ? `已設停損 ${stopLoss}` : '買進必須設停損，且低於買進價', passed: hasStop })
   if (hasStop) {
     const limit = riskLimitOf(strategy, policy)
     const capital = sleeve.capital

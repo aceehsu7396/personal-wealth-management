@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Bar } from '../market/priceHistory'
 import type { PaperAccount, TradingStrategy } from '../storage/schema'
 import { createDefaultInvestmentPolicy } from '../storage/schema'
-import { caughtUpNote, lastCloses, latestTwClose, missedDays, routineCounts, priceSymbols, routineAccounts, runPaperRoutine, type RoutineDeps, type RoutineProgress } from './routine'
+import { caughtUpNote, historyFrom, lastCloses, latestTwClose, missedDays, routineCounts, priceSymbols, routineAccounts, runPaperRoutine, type RoutineDeps, type RoutineProgress } from './routine'
 
 const bars: Bar[] = Array.from({ length: 60 }, (_, i) => {
   const d = new Date(Date.UTC(2026, 7, 1 + i))
@@ -224,5 +224,13 @@ describe('latestTwClose', () => {
     expect(latestTwClose({ 'TW:2330': { date: '2026-12-03' }, 'TW:2454': { date: '2026-12-04' }, 'US:AAPL': { date: '2026-12-05' } })).toBe('2026-12-04')
     expect(latestTwClose({ 'US:AAPL': { date: '2026-12-03' } })).toBeNull()
     expect(latestTwClose({})).toBeNull()
+  })
+})
+
+describe('historyFrom', () => {
+  it('reads only the volatility window for low volatility, a year for the rest', () => {
+    const card = (template: TradingStrategy['template'], params: Record<string, number>) => ({ template, params }) as Pick<TradingStrategy, 'template' | 'params'>
+    expect(historyFrom(card('low_vol_rotation', { volDays: 250, topK: 10 }), '2026-12-08')).toBe('2026-12-08')
+    expect(historyFrom(card('ma_cross', { fast: 20, slow: 120, atrStop: 3 }), '2026-12-08')).toBe('2025-12-08')
   })
 })

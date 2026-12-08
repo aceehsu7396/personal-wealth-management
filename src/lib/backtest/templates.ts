@@ -49,6 +49,9 @@ export interface TemplateDefinition {
   needs?: ExtraKind[]
   // Decides at the last trading day of each month (the rest any day).
   monthly?: boolean
+  // The validated rules have no stop (handbook 附錄 I S3): the paper
+  // assistant sets none and sizes each name as an equal 1/K slot.
+  noStop?: boolean
 }
 
 // Data beyond prices that a template or filter reads (engine ExtraSeries).
@@ -449,6 +452,7 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
     multiSymbol: true,
     backtestable: true,
     monthly: true,
+    noStop: true,
   },
   monthly_trend: {
     label: '月線趨勢（多資產）',
