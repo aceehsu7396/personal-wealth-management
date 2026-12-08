@@ -60,8 +60,11 @@ describe('withCompareSet', () => {
   it('sorts every template into one category', () => {
     const lib = builtInLibrary()
     const cats = new Set(lib.map(libraryCategory))
-    expect([...cats].sort()).toEqual(['benchmark', 'daily', 'discretionary', 'weekly'])
-    expect(lib.filter((t) => libraryCategory(t) === 'weekly')).toHaveLength(WEEKLY_COMPARE_SET.length)
+    expect([...cats].sort()).toEqual(['benchmark', 'daily', 'discretionary', 'failed', 'weekly'])
+    // Weekly templates that failed validation sit under 未通過驗證.
+    expect(lib.filter((t) => libraryCategory(t) === 'weekly' || (libraryCategory(t) === 'failed' && t.cadence === 'weekly'))).toHaveLength(WEEKLY_COMPARE_SET.length)
+    expect(libraryCategory(lib.find((t) => t.builtIn === 'low-vol-top10')!)).toBe('daily')
+    expect(libraryCategory(lib.find((t) => t.builtIn === 'v-revenue-drift')!)).toBe('failed')
     expect(libraryCategory({ ...lib[0], builtIn: undefined })).toBe('mine')
     expect(libraryCategory(lib.find((t) => t.template === 'dca')!)).toBe('benchmark')
   })

@@ -764,6 +764,9 @@ export const LibraryTemplateSchema = z.object({
   // The built-in entry this came from, so a reset can bring back only
   // what is missing.
   builtIn: z.string().optional(),
+  // The built-in revision it was taken from (missing = 1), so a newer one
+  // can be offered.
+  rev: z.number().int().optional(),
 })
 export type LibraryTemplate = z.infer<typeof LibraryTemplateSchema>
 

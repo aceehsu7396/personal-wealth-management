@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import type { CompareEntry, LibraryTemplate, TradingStrategy } from '../storage/schema'
 import { useAppStore } from '../storage/appStore'
 import { STARTER_STRATEGIES } from './starterStrategies'
+import { profileOf } from './strategyProfiles'
 import { DEFAULT_COMPARE_SET } from './compare'
 import { STRATEGY_TEMPLATES, defaultParams, resolveParams } from './templates'
 import { WEEKLY_TEMPLATES, cadenceOf } from './weekly'
@@ -64,6 +65,7 @@ export function builtInLibrary(): LibraryTemplate[] {
     role: roleOf(card.template),
     inCompare: false,
     builtIn: id,
+    ...(BUILTIN_REVISIONS[id] ? { rev: BUILTIN_REVISIONS[id] } : {}),
   }))
   for (const e of DEFAULT_COMPARE_SET) {
     const match = out.find((t) => !t.inCompare && sameParams(t, e))
@@ -88,6 +90,24 @@ export function defaultLibrary(compareSet?: CompareEntry[]): LibraryTemplate[] {
     else lib.push({ ...fromEntry(e), builtIn: undefined })
   }
   return lib
+}
+
+// Built-ins rewritten after release (2026-12-08: 附錄 I results), offered
+// as an update on the trader's copy.
+export const BUILTIN_REVISIONS: Record<string, number> = { 'low-vol-top10': 2, 'tw50-200d-filter': 2 }
+
+// The newer built-in for a library entry, when there is one.
+export function builtInUpdate(t: LibraryTemplate): LibraryTemplate | null {
+  if (!t.builtIn || (t.rev ?? 1) >= (BUILTIN_REVISIONS[t.builtIn] ?? 1)) return null
+  return builtInLibrary().find((b) => b.builtIn === t.builtIn) ?? null
+}
+
+// The entry replaced by its newer built-in; its id and 納入比較 stay.
+export function applyBuiltInUpdate(library: LibraryTemplate[], id: string): LibraryTemplate[] {
+  return library.map((t) => {
+    const next = t.id === id ? builtInUpdate(t) : null
+    return next ? { ...next, id: t.id, inCompare: t.inCompare } : t
+  })
 }
 
 // Built-in entries missing from the library, appended; edits are kept.
@@ -142,8 +162,9 @@ export function withCompareSet(library: LibraryTemplate[], entries: CompareEntry
 }
 
 // The filter row over the library: built-in templates by how they trade,
-// and the trader's own apart.
-export type LibraryCategory = 'daily' | 'weekly' | 'benchmark' | 'discretionary' | 'mine'
+// the ones that failed validation (handbook 附錄 I, J) apart, and the
+// trader's own apart.
+export type LibraryCategory = 'daily' | 'weekly' | 'benchmark' | 'discretionary' | 'mine' | 'failed'
 
 export const LIBRARY_CATEGORY_LABELS: Record<LibraryCategory, string> = {
   daily: '日線訊號',
@@ -151,13 +172,15 @@ export const LIBRARY_CATEGORY_LABELS: Record<LibraryCategory, string> = {
   benchmark: '基準',
   discretionary: '主觀判斷',
   mine: '我新增的',
+  failed: '未通過驗證',
 }
 
-export const LIBRARY_CATEGORIES: LibraryCategory[] = ['daily', 'weekly', 'benchmark', 'discretionary', 'mine']
+export const LIBRARY_CATEGORIES: LibraryCategory[] = ['daily', 'weekly', 'benchmark', 'discretionary', 'mine', 'failed']
 
 export function libraryCategory(t: Pick<LibraryTemplate, 'builtIn' | 'role' | 'template' | 'cadence'>): LibraryCategory {
   if (!t.builtIn) return 'mine'
   if (t.role === 'benchmark') return 'benchmark'
+  if (profileOf(t).status === '未通過') return 'failed'
   if (t.template === 'discretionary') return 'discretionary'
   return cadenceOf(t.template, t.cadence) === 'weekly' ? 'weekly' : 'daily'
 }

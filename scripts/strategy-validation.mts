@@ -712,6 +712,7 @@ writeFileSync(
         fitRows.map((r) => [
           r.id,
           {
+            label: r.label,
             conclusion: r.conclusion,
             bench: r.benchLabel,
             cells: Object.fromEntries(REGIME_KEYS.map((k) => [k, { days: r.cells[k].days, annual: round4(r.cells[k].annual), benchAnnual: round4(r.cells[k].benchAnnual), fit: r.cells[k].fit }])),
