@@ -1,4 +1,5 @@
 import type { TradingStrategy } from '../storage/schema'
+import LOW_VOL_POOL from './lowVolPool.json'
 
 // Ready-made strategy cards for getting started: each comes with the edge
 // it claims, rules, who it suits and its main risk. Applying one creates an
@@ -166,16 +167,12 @@ export const STARTER_STRATEGIES: StarterStrategy[] = [
       name: '低波動前 10 名（每月換股）',
       template: 'low_vol_rotation',
       params: { volDays: 250, topK: 10 },
-      symbols: [
-        'TW:2412', 'TW:3045', 'TW:1216', 'TW:4904', 'TW:2801', 'TW:2892', 'TW:2002', 'TW:2886', 'TW:2884', 'TW:1101',
-        'TW:5871', 'TW:2610', 'TW:2618', 'TW:2890', 'TW:2891', 'TW:2885', 'TW:1476', 'TW:2881', 'TW:2603', 'TW:2880',
-        'TW:2882', 'TW:2609', 'TW:2330', 'TW:2887', 'TW:4938', 'TW:2883', 'TW:2027', 'TW:7765', 'TW:2474', 'TW:2471',
-      ],
+      symbols: LOW_VOL_POOL.symbols,
       edge: '低波動股票的風險調整後報酬不比高波動差（Blitz 與 van Vliet 2007；Frazzini 與 Pedersen 2014）：很多投資人不能用槓桿，只好追高波動股，把它們買貴了。目的是少賠，不是多賺。',
       entryRules: '每月最後一個交易日收盤，依過去 250 日日報酬的標準差排序，隔天開盤等權買進波動最低的 10 檔',
       exitRules: '下次每月調整時跌出前 10 名就賣出；不設停損',
       riskPerTradePercent: 1,
-      notes: '手冊附錄 I 驗證「有效」（2014-04～2026-11，用每季當時成交值前 150 名、含下市公司）：全期年化 11.4%、最大回撤 −22.0%；樣本外（約 2023-02 起）年化 18.9%、回撤 −12.5%，名單全買為 35.6%、−39.5%。靠少賠通過，三段子期間都通過，校正後機率 0.951 剛好過門檻。股票池是 2026-11-30 名單中波動最低的 30 檔；每季（4、6、9、12 月初）依新名單更新一次，回測顯示這樣和用全部 150 檔的進場有 197／198 筆相同。只做虛擬交易，滿 12 個月、執行率 80% 以上再考慮小額實單。',
+      notes: `手冊附錄 I 驗證「有效」（2014-04～2026-11，用每季當時成交值前 150 名、含下市公司）：全期年化 11.4%、最大回撤 −22.0%；樣本外（約 2023-02 起）年化 18.9%、回撤 −12.5%，名單全買為 35.6%、−39.5%。靠少賠通過，三段子期間都通過，校正後機率 0.951 剛好過門檻。股票池是 ${LOW_VOL_POOL.asOf} 名單中波動最低的 30 檔；每季（4、6、9、12 月初）用 scripts/low-vol-pool.mts 依新名單更新，回測顯示這樣和用全部 150 檔的進場有 197／198 筆相同。範本庫出現「更新為新版」後，記得把虛擬帳戶那張策略卡的標的也換成新的股票池。只做虛擬交易，滿 12 個月、執行率 80% 以上再考慮小額實單。`,
     },
     suits: '想用個股降低波動、能接受報酬低於大盤',
     risk: '多頭時明顯落後（樣本外年化比 0050 少約 20 個百分點）；集中在金融、電信、食品、航運；利率急升時低波動股也會一起跌',

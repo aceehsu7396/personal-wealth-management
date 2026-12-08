@@ -3,6 +3,7 @@ import type { CompareEntry, LibraryTemplate, TradingStrategy } from '../storage/
 import { useAppStore } from '../storage/appStore'
 import { STARTER_STRATEGIES } from './starterStrategies'
 import { profileOf } from './strategyProfiles'
+import LOW_VOL_POOL from './lowVolPool.json'
 import { DEFAULT_COMPARE_SET } from './compare'
 import { STRATEGY_TEMPLATES, defaultParams, resolveParams } from './templates'
 import { WEEKLY_TEMPLATES, cadenceOf } from './weekly'
@@ -94,7 +95,8 @@ export function defaultLibrary(compareSet?: CompareEntry[]): LibraryTemplate[] {
 
 // Built-ins rewritten after release (2026-12-08: 附錄 I results), offered
 // as an update on the trader's copy.
-export const BUILTIN_REVISIONS: Record<string, number> = { 'low-vol-top10': 2, 'tw50-200d-filter': 2 }
+// The low-volatility card follows its quarterly pool (scripts/low-vol-pool.mts).
+export const BUILTIN_REVISIONS: Record<string, number> = { 'low-vol-top10': Number(LOW_VOL_POOL.asOf.replace(/-/g, '')), 'tw50-200d-filter': 2 }
 
 // The newer built-in for a library entry, when there is one.
 export function builtInUpdate(t: LibraryTemplate): LibraryTemplate | null {
