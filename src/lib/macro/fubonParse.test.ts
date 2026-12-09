@@ -140,6 +140,7 @@ describe('the 2026/12 outlook table', () => {
     expect(r.forecasts.find((f) => f.index === 'tw10y')).toEqual({ index: 'tw10y', low: 1.8, high: 2.05 })
     expect(r.sections[0].title).toBe('股・債・匯展望')
     expect(r.sections[0].bullets[0].text).toBe('美股 7,000～7,600：估值可望修復，獲利放緩限制上檔')
+    expect(r.sections[0].bullets.find((b) => b.text.startsWith('台債'))).toEqual({ text: '台債 1.8～2.05%：年底買盤偏淡，留意央行升息訊號', page: 'p.2' })
   })
 
   it('finds no table on an older page 2', () => {

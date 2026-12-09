@@ -386,7 +386,13 @@ export function parseFubonReport(pages: PdfPage[], fallbackDate: string): Parsed
   const forecasts = [...table.map(({ index, low, high }) => ({ index, low, high })), ...fromText.filter((f) => !table.some((t) => t.index === f.index))]
   const sections = parseSections(pages)
   // The outlook table's notes, as the first section (2026/12 layout).
-  if (table.length > 0) sections.unshift({ title: '股・債・匯展望', bullets: table.map((t) => ({ text: `${t.label} ${t.low.toLocaleString('en-US')}～${t.high.toLocaleString('en-US')}：${t.note}`, page: '2' })) })
+  if (table.length > 0) {
+    const unit = (t: OutlookRow) => (t.index === 'us10y' || t.index === 'tw10y' || t.index === 'cn10y' ? '%' : '')
+    sections.unshift({
+      title: '股・債・匯展望',
+      bullets: table.map((t) => ({ text: `${t.label} ${t.low.toLocaleString('en-US')}～${t.high.toLocaleString('en-US')}${unit(t)}：${t.note}`, page: 'p.2' })),
+    })
+  }
   const macro = sections.find((s) => s.title.includes('總經')) ?? sections[0]
   const month = Number(reportDate.slice(5, 7))
   return {

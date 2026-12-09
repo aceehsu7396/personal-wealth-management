@@ -240,7 +240,8 @@ export function FubonOutlookCard({ data }: { data: MacroData | null }) {
               <h3 className={subTitle}>各段重點</h3>
               <div className="mt-1 space-y-2">
                 {latest.sections.map((sec) => (
-                  <details key={sec.title} className="text-sm">
+                  // From 2026/12 the outlook table replaces the allocation views: shown open.
+                  <details key={sec.title} className="text-sm" open={sec.title === '股・債・匯展望' && latest.allocation.length === 0}>
                     <summary className="cursor-pointer font-medium text-gray-800 dark:text-gray-200">{sec.title}</summary>
                     <ul className="mt-1 list-disc space-y-0.5 pl-5 text-gray-700 dark:text-gray-300">
                       {sec.bullets.map((b) => (
