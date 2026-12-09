@@ -14,7 +14,8 @@ import { dirname } from 'node:path'
 import { finmindBars } from '../src/lib/backtest/finmindPrices.ts'
 import { daysBefore, rebalanceDates } from '../src/lib/fundamental/calendar.ts'
 import { LIST_DAYS, LIST_SIZE } from '../src/lib/fundamental/spec.ts'
-import { isCommonStock, rankByTradeValue, type MarketDay } from '../src/lib/fundamental/universe.ts'
+import { rankByTradeValue, type MarketDay } from '../src/lib/fundamental/universe.ts'
+import { marketDay } from './lib/marketDay.mts'
 import { lowVolPool, POOL_SIZE, POOL_VOL_DAYS } from '../src/lib/validation/lowVolPool.ts'
 import type { Bar } from '../src/lib/market/priceHistory.ts'
 
@@ -45,42 +46,9 @@ if (!rebalance) throw new Error(`${asOf} 之前找不到換股日`)
 log(`換股日 ${rebalance}（${asOf} 之前最近的一個）`)
 
 // 1. The list: average trading value over the 20 trading days before it.
-const num = (text: string) => Number(String(text).replace(/,/g, '').trim())
-async function marketDay(date: string): Promise<MarketDay | null> {
-  const path = `${CACHE}/twse/${date}.json`
-  const cached = readJson<MarketDay | { none: true }>(path)
-  if (cached) return 'none' in cached ? null : cached
-  for (let attempt = 0; ; attempt++) {
-    await sleep(2500)
-    try {
-      const res = await fetch(`https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX?date=${date.replace(/-/g, '')}&type=ALLBUT0999&response=json`)
-      const json = (await res.json()) as { stat: string; tables?: { fields?: string[]; data?: string[][] }[] }
-      if (json.stat?.includes('沒有符合條件')) {
-        writeJson(path, { none: true })
-        return null
-      }
-      const table = json.tables?.find((t) => t.fields?.includes('證券代號') && t.fields.includes('成交金額'))
-      if (json.stat !== 'OK' || !table?.data) throw new Error(json.stat)
-      const f = table.fields!
-      const [iCode, iName, iValue, iClose] = ['證券代號', '證券名稱', '成交金額', '收盤價'].map((k) => f.indexOf(k))
-      const rows: MarketDay['rows'] = {}
-      for (const r of table.data) {
-        const code = r[iCode].trim()
-        if (isCommonStock(code, r[iName])) rows[code] = [num(r[iValue]) || 0, num(r[iClose]) || 0]
-      }
-      const day = { date, rows }
-      writeJson(path, day)
-      return day
-    } catch (e) {
-      if (attempt >= 5) throw e
-      log(`證交所 ${date} 失敗（${(e as Error).message}），稍後重試`)
-      await sleep(30_000 * (attempt + 1))
-    }
-  }
-}
 const days: MarketDay[] = []
 for (const d of daysBefore(calendar, rebalance, LIST_DAYS)) {
-  const day = await marketDay(d)
+  const day = await marketDay(d, `${CACHE}/twse`, log)
   if (day) days.push(day)
 }
 const list = rankByTradeValue(days).slice(0, LIST_SIZE)
