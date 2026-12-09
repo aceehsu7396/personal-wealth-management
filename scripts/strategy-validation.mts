@@ -917,17 +917,21 @@ const statusOn = (template: BacktestInput['template'], params: Record<string, nu
   }
   const L4 = outcomesL[3].result
   let leaks = 0
+  const leakAt: string[] = []
   let filtered = 0
   for (const x of L4.trades) {
     const held = calendar.filter((d) => d >= x.entryDate && d < x.exitDate)
     for (const d of held) {
       const next = calendar[calendar.indexOf(d) + 1]
-      if (below.has(d) && next && next < x.exitDate) leaks++
+      if (below.has(d) && next && next < x.exitDate) {
+        leaks++
+        leakAt.push(`${x.symbol} ${x.entryDate}～${x.exitDate}，${d} 跌破`)
+      }
     }
     const prev = calendar[calendar.indexOf(x.exitDate) - 1]
     if (x.exitReason !== 'end' && below.has(prev)) filtered++
   }
-  checksL.push({ label: '手算 L4（大盤濾網）', passed: leaks === 0 && filtered > 0, detail: `0050 收盤在 200 日均線之下的交易日 ${below.size} 天；跌破後隔天仍持有的 ${leaks} 次；因濾網出場的 ${filtered} 筆` })
+  checksL.push({ label: '手算 L4（大盤濾網）', passed: leaks === 0 && filtered > 0, detail: `0050 收盤在 200 日均線之下的交易日 ${below.size} 天；跌破後隔天仍持有的 ${leaks} 次${leakAt.length ? `（${leakAt.slice(0, 3).join('；')}）` : ''}；因濾網出場的 ${filtered} 筆` })
 }
 const correctL = checksL.every((c) => c.passed)
 const conclusionL = (o: (typeof outcomesL)[number]): Conclusion => {

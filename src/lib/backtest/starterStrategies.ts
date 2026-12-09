@@ -293,6 +293,22 @@ export const STARTER_STRATEGIES: StarterStrategy[] = [
     risk: '回撤超過 50%；一季只判斷一次，中間不出場',
   },
   {
+    id: 'v-dual-surprise',
+    card: {
+      name: '營收與盈餘雙重驚喜',
+      template: 'dual_surprise',
+      params: { surprisePct: 10, sueMin: 1, atrStop: 0 },
+      symbols: TOP10,
+      edge: '月營收驚喜和盈餘驚喜同時成立才持有：兩個獨立的基本面訊號一起出現，偶然雜訊的可能比較低。',
+      entryRules: '依已公布的最新資料：近 3 個月營收年增率比之前 12 個月高 10 個百分點以上，而且最新一季盈餘驚喜 ≥ 1 個標準差，隔日開盤買進',
+      exitRules: '任一條件不再成立，隔日開盤賣出',
+      riskPerTradePercent: 1,
+      notes: '標的預設為 2026-11-30 成交值前 10 名（驗證用的是每季前 150 名）。手冊附錄 L（L3）驗證「無效」但最接近通過：樣本外年化 40.7%（名單全買 35.6%、0050 39.7%），三段子期間都勝出；扣掉試 21 次的運氣後機率 0.855，未達 0.95；全期回撤 −46.7%。只支援台股。',
+    },
+    suits: '研究基本面驚喜',
+    risk: '回撤接近 50%；同時成立的檔數少，常常空手',
+  },
+  {
     id: 'v-ma-margin-filter',
     card: {
       name: '均線交叉＋融資濾網',

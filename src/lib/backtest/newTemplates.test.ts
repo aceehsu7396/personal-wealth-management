@@ -259,4 +259,15 @@ describe('dual_surprise and the market filter', () => {
       ['2024-06-14', dates.at(-1)],
     ])
   })
+
+  it('sells a stock that did not trade on the day the market broke, at its next open', () => {
+    const dates = b.map((x) => x.date)
+    const d = dates.indexOf('2024-06-10')
+    const market = bars(dates.map((_, i) => (i >= d && i <= d + 2 ? 50 : 100 + i)), '2024-03-04')
+    // Suspended on 06-10 (no bar) while the market trades (another stock
+    // keeps the day): the break that day still sells it on 06-11.
+    const gap = b.filter((x) => x.date !== '2024-06-10')
+    const r = run({ template: 'earnings_drift', params: { sueMin: 1, atrStop: 0 }, data: { 'TW:2330': gap, 'TW:1111': b }, extra: { 'TW:2330': { eps: epsOf(true) } }, marketFilter: { bars: market, days: 3 } })
+    expect(r.trades.find((t) => t.symbol === 'TW:2330')).toMatchObject({ entryDate: '2024-06-03', exitDate: '2024-06-11' })
+  })
 })

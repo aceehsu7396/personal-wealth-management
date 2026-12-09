@@ -477,10 +477,14 @@ const dualHolds = (params: Record<string, number>, ind: Record<string, number[]>
 
 // Validation only (附錄 L L4): whether the market reference (0050) closed
 // above its N-day average on each date, carried to dates it has no bar.
-function marketOkOn(filter: NonNullable<BacktestInput['marketFilter']>, bars: Bar[]): number[] {
+function marketStates(filter: NonNullable<BacktestInput['marketFilter']>): Map<string, number> {
   const closes = filter.bars.map((b) => b.close)
   const avg = sma(closes, filter.days)
-  const byDate = new Map(filter.bars.map((b, k) => [b.date, Number.isNaN(avg[k]) ? NaN : closes[k] > avg[k] ? 1 : 0]))
+  return new Map(filter.bars.map((b, k) => [b.date, Number.isNaN(avg[k]) ? NaN : closes[k] > avg[k] ? 1 : 0]))
+}
+
+function marketOkOn(filter: NonNullable<BacktestInput['marketFilter']>, bars: Bar[]): number[] {
+  const byDate = marketStates(filter)
   let last = NaN
   return bars.map((b) => {
     if (byDate.has(b.date)) last = byDate.get(b.date)!
@@ -499,6 +503,7 @@ export function runBacktest(input: BacktestInput): BacktestResult {
   const timing: DecisionTiming = { cadence: input.cadence, decisionDay: input.decisionDay }
   const data = Object.fromEntries(symbols.map((s) => [s, prepare(template, params, input.data[s], input.chips?.[s], timing, input.extra?.[s])]))
   if (input.marketFilter) for (const s of symbols) data[s].ind.marketOk = marketOkOn(input.marketFilter, data[s].bars)
+  const marketOn = input.marketFilter ? marketStates(input.marketFilter) : null
   const weekly = cadenceOf(template, input.cadence) === 'weekly'
   const day = input.decisionDay ?? DEFAULT_DECISION_DAY
   // Rotations rebalance at the end of each month, or of each week.
@@ -697,6 +702,9 @@ export function runBacktest(input: BacktestInput): BacktestResult {
       const next = dates[t + 1]
       if (next && monthOf(next) !== monthOf(date)) weightTarget = riskParityWeights(data, date)
     } else if (!isDca && template !== 'buy_hold') {
+      // Below the market average: every position goes at its next open,
+      // also one whose stock did not trade today (suspended).
+      if (marketOn?.get(date) === 0) for (const s of positions.keys()) pending.set(s, { side: 'sell', reason: 'signal' })
       for (const s of symbols) {
         const i = data[s].at.get(date)
         if (i === undefined) continue
