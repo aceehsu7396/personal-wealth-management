@@ -148,6 +148,63 @@ export function parseAllocation(page: PdfPage): { asset: string; view: Allocatio
     .map((r) => ({ asset: r.asset, view: r.view, note: toLines(r.parts).join('') }))
 }
 
+// Since the 2026/12 issue the ▲●▼ allocation table is gone: page 2 has a
+// 「股・債・匯・展望」 table in three columns (stocks, 10-year yields,
+// currencies), each row a name, a range and a one-line note under it.
+const TABLE_INDEX: Record<string, TrackedIndex> = {
+  美股: 'sp500',
+  歐股: 'stoxx600',
+  台股: 'taiex',
+  陸股: 'csi300',
+  美債: 'us10y',
+  台債: 'tw10y',
+  中債: 'cn10y',
+  歐元: 'eurusd',
+  日圓: 'usdjpy',
+  人民幣: 'usdcny',
+  新台幣: 'usdtwd',
+}
+
+export interface OutlookRow {
+  label: string
+  index: TrackedIndex
+  low: number
+  high: number
+  note: string
+}
+
+// Items left to right, joined without a space where one ends at the next
+// (a range the PDF split as 「1.80~2.0」「5」「%」).
+function joinRow(items: PdfItem[]): string {
+  const sorted = [...items].sort((a, b) => a.x - b.x)
+  return sorted.reduce((text, it, k) => {
+    const prev = sorted[k - 1]
+    const touching = prev !== undefined && prev.w !== undefined && it.x - (prev.x + prev.w) <= 2
+    return text + (k === 0 || touching ? '' : ' ') + it.str.trim()
+  }, '')
+}
+
+export function parseOutlookTable(page: PdfPage): OutlookRow[] {
+  const title = page.find((i) => i.str.includes('股・債・匯・展望'))
+  if (!title) return []
+  const items = page.filter((i) => i.y < title.y && i.str.trim())
+  const heads = ['股市', '債市', '匯市'].map((h) => items.find((i) => i.str.trim() === h)?.x)
+  if (heads.some((x) => x === undefined)) return []
+  const [, bonds, fx] = heads as number[]
+  const column = (x: number) => (x >= fx - 5 ? 2 : x >= bonds - 5 ? 1 : 0)
+  const out: OutlookRow[] = []
+  for (const label of items.filter((i) => i.str.trim() in TABLE_INDEX)) {
+    const c = column(label.x)
+    const inColumn = items.filter((i) => i !== label && column(i.x) === c)
+    // The range sits a few points below the name, on its row.
+    const range = lastRange(joinRow(inColumn.filter((i) => i.x > label.x && i.y <= label.y + 1 && i.y >= label.y - 5)))
+    if (!range) continue
+    const note = joinRow(inColumn.filter((i) => i.y < label.y - 5 && i.y >= label.y - 30))
+    out.push({ label: label.str.trim(), index: TABLE_INDEX[label.str.trim()], ...range, note })
+  }
+  return out.sort((a, b) => Object.keys(TABLE_INDEX).indexOf(a.label) - Object.keys(TABLE_INDEX).indexOf(b.label))
+}
+
 // Words that name each tracked index in the text, and the values each can
 // plausibly take (guards against stray numbers).
 const INDEX_WORDS: { index: TrackedIndex; words: string[]; range: [number, number] }[] = [
@@ -322,8 +379,14 @@ export function parseFubonReport(pages: PdfPage[], fallbackDate: string): Parsed
   const text = pages.map((p) => toColumnText(p).join('')).join('')
   const reportDate = parseReportDate(lines[0] ?? []) ?? fallbackDate
   const allocation = parseAllocation(pages[1] ?? [])
-  const forecasts = parseForecasts(allocation, text)
+  // The 2026/12 layout: ranges from the outlook table, then any others
+  // the text gives.
+  const table = parseOutlookTable(pages[1] ?? [])
+  const fromText = parseForecasts(allocation, text)
+  const forecasts = [...table.map(({ index, low, high }) => ({ index, low, high })), ...fromText.filter((f) => !table.some((t) => t.index === f.index))]
   const sections = parseSections(pages)
+  // The outlook table's notes, as the first section (2026/12 layout).
+  if (table.length > 0) sections.unshift({ title: '股・債・匯展望', bullets: table.map((t) => ({ text: `${t.label} ${t.low.toLocaleString('en-US')}～${t.high.toLocaleString('en-US')}：${t.note}`, page: '2' })) })
   const macro = sections.find((s) => s.title.includes('總經')) ?? sections[0]
   const month = Number(reportDate.slice(5, 7))
   return {

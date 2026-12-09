@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import fixture from './__fixtures__/fubon-2026-09.json'
-import { dateFromFileName, parseActuals, parseContents, parseFubonReport, parseResearchList, toLines, type PdfPage } from './fubonParse'
+import december from './__fixtures__/fubon-2026-12-p2.json'
+import { dateFromFileName, parseActuals, parseContents, parseFubonReport, parseOutlookTable, parseResearchList, toLines, type PdfPage } from './fubonParse'
 
 // Text items of the 2026/9/2 report (pages 1–2 whole, other pages reduced
 // to the lines the parser reads).
@@ -107,5 +108,41 @@ describe('research list and newer layouts', () => {
 
   it('reads 「月底…升至」 closes', () => {
     expect(parseActuals('月底美元指數升至101.8，全月升幅逾2%', [{ index: 'dxy', low: 97, high: 102 }])).toEqual([{ index: 'dxy', value: 101.8 }])
+  })
+})
+
+// Page 2 of the 2026/12/2 issue: the ▲●▼ allocation table gave way to a
+// 「股・債・匯・展望」 table (values read off the PDF).
+describe('the 2026/12 outlook table', () => {
+  const p2: PdfPage = (december as [number, number, number, string][]).map(([x, y, w, str]) => ({ x, y, w, str }))
+
+  it('reads every range of the three columns, rejoining split numbers', () => {
+    const rows = parseOutlookTable(p2)
+    expect(rows.map((r) => [r.label, r.low, r.high])).toEqual([
+      ['美股', 7000, 7600],
+      ['歐股', 620, 660],
+      ['台股', 40000, 45000],
+      ['陸股', 3900, 4300],
+      ['美債', 4.7, 5.2],
+      ['台債', 1.8, 2.05],
+      ['中債', 1.55, 1.7],
+      ['日圓', 155, 162],
+      ['人民幣', 6.63, 6.7],
+    ])
+    expect(rows.find((r) => r.label === '台股')?.note).toBe('營收可望支撐，AI投資疑慮限制反彈')
+    expect(rows.find((r) => r.label === '美債')?.note).toBe('Fed偏鷹支撐殖利率，避險買盤牽制')
+  })
+
+  it('turns the table into forecasts and a first section', () => {
+    const r = parseFubonReport([[], p2], '2026-12-02')
+    expect(r.allocation).toEqual([])
+    expect(r.forecasts.find((f) => f.index === 'taiex')).toEqual({ index: 'taiex', low: 40000, high: 45000 })
+    expect(r.forecasts.find((f) => f.index === 'tw10y')).toEqual({ index: 'tw10y', low: 1.8, high: 2.05 })
+    expect(r.sections[0].title).toBe('股・債・匯展望')
+    expect(r.sections[0].bullets[0].text).toBe('美股 7,000～7,600：估值可望修復，獲利放緩限制上檔')
+  })
+
+  it('finds no table on an older page 2', () => {
+    expect(parseOutlookTable(pages[1])).toEqual([])
   })
 })

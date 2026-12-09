@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pdfPages } from './pdfText.mts'
-import { dateFromFileName, parseFubonReport, parseResearchList } from '../src/lib/macro/fubonParse.ts'
+import { dateFromFileName, parseFubonReport, parseOutlookTable, parseResearchList } from '../src/lib/macro/fubonParse.ts'
 import { FRED_SERIES, INDEX_SOURCES, type FubonReportData, type MacroData, type Point, type SeriesKey } from '../src/lib/macro/macroData.ts'
 import { monthEndCloses, type MarketCloses } from '../src/lib/calculations/fubonTracking.ts'
 import type { TrackedIndex } from '../src/lib/storage/schema.ts'
@@ -130,8 +130,9 @@ async function fubon(): Promise<FubonReportData[]> {
     try {
       const pages = await pdfPages(new Uint8Array(await (await get(pdfUrl)).arrayBuffer()))
       const report = parseFubonReport(pages, dateFromFileName(f.path) ?? f.listedDate)
-      // Issues before 2026/4 use an older layout the parser does not read.
-      if (report.allocation.length > 0) byDate.set(report.reportDate, { ...report, pdfUrl })
+      // Issues before 2026/4 use an older layout the parser does not read;
+      // from 2026/12 the allocation views gave way to an outlook table.
+      if (report.allocation.length > 0 || parseOutlookTable(pages[1] ?? []).length >= 4) byDate.set(report.reportDate, { ...report, pdfUrl })
     } catch (e) {
       console.warn(`富邦 ${f.path} 解析失敗：${(e as Error).message}`)
     }
