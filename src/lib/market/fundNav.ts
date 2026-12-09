@@ -23,6 +23,31 @@ export interface FundNavData {
 
 export const FUND_DATA_PATH = 'data/funds.json'
 
+export type FundRow = FundNavData['funds'][number]
+
+// The day's snapshot from the previous one, the list and the funds fetched
+// one by one (2026-12: the list shrank to a few hundred and some days came
+// back empty). A fund the list leaves out keeps its last NAV, so an empty
+// or short list never wipes the page; a later date always wins.
+export function mergeFunds(previous: FundRow[], list: FundRow[], single: FundRow[]): { funds: FundRow[]; shrunk: boolean } {
+  const byCode = new Map<string, FundRow>(previous.map((f) => [f[0], f]))
+  for (const f of [...list, ...single]) {
+    const old = byCode.get(f[0])
+    if (!old || f[3] >= old[3]) byCode.set(f[0], f)
+  }
+  return {
+    funds: [...byCode.values()].sort((a, b) => a[0].localeCompare(b[0])),
+    shrunk: list.length === 0 || list.length < previous.length / 2,
+  }
+}
+
+// The funds to fetch one by one: tracked, or kept from before but missing
+// from today's list; at most `limit`.
+export function singleFetches(previous: FundRow[], list: FundRow[], watch: string[], limit = 200): string[] {
+  const listed = new Set(list.map((f) => f[0]))
+  return [...new Set([...watch, ...previous.map((f) => f[0])])].filter((c) => !listed.has(c)).slice(0, limit)
+}
+
 export function unpackFunds(data: FundNavData): FundNav[] {
   return data.funds.map(([code, name, nav, date, currency]) => ({ code, name, nav, date, currency }))
 }

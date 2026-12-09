@@ -2,9 +2,14 @@
 // (鉅亨) fund list. The API needs no key but blocks browsers (no CORS), so
 // GitHub Actions fetches it daily and the site reads this same-origin file.
 //
+// Since 2026-12 the list returns only about 350 funds, and some days none:
+// the day's file starts from the previous one (restored by the deploy),
+// funds the list leaves out are fetched one by one (with the tracked codes
+// of scripts/fund-watch.json), and nothing is dropped.
+//
 //   npx tsx scripts/fund-nav.mts
-import { mkdirSync, writeFileSync } from 'node:fs'
-import type { FundNavData } from '../src/lib/market/fundNav.ts'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mergeFunds, singleFetches, type FundNavData, type FundRow } from '../src/lib/market/fundNav.ts'
 
 const OUT = 'public/data/funds.json'
 const API = 'https://fund.api.cnyes.com/fund/api/v2/search/fund'
@@ -36,6 +41,28 @@ function taiwanDate(seconds: number): string {
   return new Date((seconds + 8 * 3600) * 1000).toISOString().slice(0, 10)
 }
 
+const DETAIL = 'https://fund.api.cnyes.com/fund/api/v1/funds'
+
+// One fund's latest NAV, or null when the source has none.
+async function single(code: string): Promise<FundRow | null> {
+  const response = await fetch(`${DETAIL}/${encodeURIComponent(code)}`, { headers: { 'User-Agent': UA } })
+  if (!response.ok) throw new Error(`${response.status} ${code}`)
+  const json = (await response.json()) as { items?: { displayNameLocal?: string; nav?: number | null; priceDate?: number | null; classCurrencyName?: string | null } }
+  const f = json.items
+  if (!f?.nav || !f.priceDate) return null
+  return [code, f.displayNameLocal ?? code, f.nav, taiwanDate(f.priceDate), f.classCurrencyName ?? '']
+}
+
+const readJson = <T,>(path: string): T | null => {
+  try {
+    return existsSync(path) ? (JSON.parse(readFileSync(path, 'utf8')) as T) : null
+  } catch {
+    return null
+  }
+}
+const previous = readJson<FundNavData>(OUT)?.funds ?? []
+const watch = readJson<{ codes: string[] }>('scripts/fund-watch.json')?.codes ?? []
+
 const errors: string[] = []
 const funds: FundNavData['funds'] = []
 const seen = new Set<string>()
@@ -57,7 +84,26 @@ try {
   errors.push(`基金淨值：${error instanceof Error ? error.message : String(error)}`)
 }
 
-const data: FundNavData = { generatedAt: new Date().toISOString(), errors, funds }
+// Funds the list left out, one by one; for a fund kept from before, its
+// currency stays the previous one's when the source gives none.
+const fetched: FundRow[] = []
+let missing = 0
+const before = new Map(previous.map((f) => [f[0], f]))
+for (const code of singleFetches(previous, funds, watch)) {
+  try {
+    const f = await single(code)
+    if (f) fetched.push(f[4] ? f : [f[0], f[1], f[2], f[3], before.get(code)?.[4] ?? ''])
+    else missing += 1
+  } catch (error) {
+    missing += 1
+    if (missing <= 3) errors.push(`基金淨值 ${code}：${error instanceof Error ? error.message : String(error)}`)
+  }
+  await sleep(1000)
+}
+
+const merged = mergeFunds(previous, funds, fetched)
+if (merged.shrunk) errors.push(`基金淨值：清單只回傳 ${funds.length} 檔（前一份 ${previous.length} 檔），保留前一份並逐檔補抓 ${fetched.length} 檔`)
+const data: FundNavData = { generatedAt: new Date().toISOString(), errors, funds: merged.funds }
 mkdirSync('public/data', { recursive: true })
 writeFileSync(OUT, JSON.stringify(data))
-console.log(`funds.json: ${funds.length} 檔${errors.length ? `，錯誤：${errors.join('；')}` : ''}`)
+console.log(`funds.json: ${merged.funds.length} 檔（清單 ${funds.length}、逐檔 ${fetched.length}、取不到 ${missing}）${errors.length ? `，錯誤：${errors.join('；')}` : ''}`)
