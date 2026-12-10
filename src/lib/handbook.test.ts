@@ -43,7 +43,7 @@ describe('HANDBOOK', () => {
   it('bundles every strategy document and every internal link resolves', () => {
     expect(HANDBOOK.map((d) => d.slug)).toEqual([
       'index', '00', '01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '11', '12', '附錄A', '附錄B', '附錄C',
-      '附錄D1', '附錄D2', '附錄D3', '附錄D4', '附錄D5', '附錄E', '附錄F', '附錄G', '附錄H', '附錄I', '附錄J', '附錄K', '附錄L', '附錄M', '附錄N', '附錄O', '附錄P',
+      '附錄D1', '附錄D2', '附錄D3', '附錄D4', '附錄D5', '附錄E', '附錄F', '附錄G', '附錄H', '附錄I', '附錄J', '附錄K', '附錄L', '附錄M', '附錄N', '附錄O', '附錄P', '附錄Q',
     ])
     for (const doc of HANDBOOK) {
       for (const [, href] of doc.content.matchAll(/\]\(([^)]+\.md[^)]*)\)/g)) {
