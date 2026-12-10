@@ -46,6 +46,7 @@ export const STRATEGY_PROFILES: Record<string, StrategyProfile> = {
   // Starters.
   'low-vol-top10': { purpose: '少賠', status: '有效', trial: 'S3', exact: true, basis: '附錄 I S3：靠少賠通過，樣本外回撤 −12.5%（名單全買 −39.5%），年化 18.9%（35.6%）' },
   'tw50-200d-filter': { ...failed('S2', true, '少賠', '附錄 I S2：樣本外年化 35.5% 低於持有 0050 的 39.7%，回撤也沒小到 2/3'), observing: true },
+  'leveraged-200d': failed('S2', false, '多賺', '同規則的 0050 版本（附錄 I S2）未通過；正 2 版本沒有驗證，只當休假實驗部位'),
   'tw50-120d-filter': failed('S2', false, '少賠', '同類的 200 日線版本（附錄 I S2）未通過；120 日線沒有單獨驗證'),
   'tw50-trend': failed('S4', false, '少賠', '同規則的個股版本（附錄 I S4，20／120 日）未通過'),
   'etf-dual-momentum': failed('S7', false, '多賺', '同類的雙動能（附錄 I S7）只換手 6 次、未通過'),

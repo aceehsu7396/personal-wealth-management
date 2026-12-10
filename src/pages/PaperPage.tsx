@@ -18,6 +18,7 @@ import { SymbolAdvice, SymbolToggle } from '../components/paper/SymbolAdvice'
 import { adviseAccount, fetchQuotes, priceSymbols, routineAccounts, runPaperRoutine, type RoutineProgress } from '../lib/paper/routine'
 import { RoutineProgressPanel } from '../components/paper/RoutineProgressPanel'
 import { PaperOverview } from '../components/paper/PaperOverview'
+import { LeaveTracksSetup } from '../components/paper/LeaveTracksSetup'
 import { AutoRanNote } from '../components/paper/AutoPaperRoutine'
 import { claimRoutine, closeDue, releaseRoutine } from '../lib/paper/autoRoutine'
 import { useJourney } from '../lib/useJourney'
@@ -221,7 +222,7 @@ export function PaperPage() {
   const presetStrategy = search.get('strategy') ?? ''
   const preset = accounts.find((a) => a.id === search.get('account')) ?? accounts.find((a) => a.strategyId === presetStrategy)
   const [selectedId, setSelectedId] = useState<string | null>(preset?.id ?? accounts[0]?.id ?? null)
-  const [creating, setCreating] = useState(accounts.length === 0 || (presetStrategy !== '' && !preset))
+  const [creating, setCreating] = useState(search.get('leave') !== '1' && (accounts.length === 0 || (presetStrategy !== '' && !preset)))
   const [busy, setBusy] = useState<string | null>(null)
   // The last 更新收盤價並產生建議: progress while it runs, then its summary.
   const [progress, setProgress] = useState<RoutineProgress | null>(null)
@@ -234,6 +235,8 @@ export function PaperPage() {
   // 總覽 (the cash pool and every holding): the default, unless the link
   // names a strategy or a card.
   const [overview, setOverview] = useState(accounts.length >= 1 && !search.get('account') && presetStrategy === '')
+  // 休假四軌: the leave plan's cards and accounts, made in one go.
+  const [leave, setLeave] = useState(search.get('leave') === '1')
 
   const { policy } = useJourney()
   const { ctx: regime, loading: regimeLoading } = useRegime()
@@ -409,8 +412,8 @@ export function PaperPage() {
         })
       : null
   const pool = account ? poolOf(accounts, account.market, funds) : null
-  const showOverview = overview && !creating && accounts.length > 0
-  const showAccount = !!account && !!stats && !creating && !showOverview
+  const showOverview = overview && !creating && !leave && accounts.length > 0
+  const showAccount = !!account && !!stats && !creating && !leave && !showOverview
   // The symbol whose suggestion is open, as 「table|symbol」 so the closes
   // and holdings tables open their own row.
   const [openSymbol, setOpenSymbol] = useState<string | null>(null)
@@ -479,6 +482,7 @@ export function PaperPage() {
             onClick={() => {
               setOverview(true)
               setCreating(false)
+              setLeave(false)
             }}
             aria-pressed={showOverview}
             className={`rounded-md px-3 py-1.5 text-sm font-medium ${showOverview ? 'bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900' : 'bg-white text-gray-700 ring-1 ring-gray-200 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-200 dark:ring-gray-700 dark:hover:bg-gray-700'}`}
@@ -494,6 +498,7 @@ export function PaperPage() {
               setSelectedId(a.id)
               setCreating(false)
               setOverview(false)
+              setLeave(false)
             }}
             aria-pressed={a.id === selectedId && showAccount}
             className={`rounded-md px-3 py-1.5 text-sm ${a.id === selectedId && showAccount ? 'bg-gray-800 text-white dark:bg-gray-200 dark:text-gray-900' : 'bg-white text-gray-700 ring-1 ring-gray-200 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-200 dark:ring-gray-700 dark:hover:bg-gray-700'}`}
@@ -501,10 +506,40 @@ export function PaperPage() {
             {a.name}
           </button>
         ))}
-        <button type="button" onClick={() => setCreating(true)} className={linkClass}>
+        <button
+          type="button"
+          onClick={() => {
+            setCreating(true)
+            setLeave(false)
+          }}
+          className={linkClass}
+        >
           ＋ 加入策略
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            setLeave(true)
+            setCreating(false)
+          }}
+          aria-pressed={leave}
+          className={linkClass}
+        >
+          休假四軌
+        </button>
       </div>
+
+      {leave && (
+        <div className="mt-8">
+          <LeaveTracksSetup
+            onDone={() => {
+              setLeave(false)
+              setCreating(false)
+              setOverview(true)
+            }}
+          />
+        </div>
+      )}
 
       {creating && (
         <div className={cardClass}>
