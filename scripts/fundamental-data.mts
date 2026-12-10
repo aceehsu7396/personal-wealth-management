@@ -144,6 +144,20 @@ for (const [i, code] of codes.entries()) {
   if ((i + 1) % 10 === 0 || i === codes.length - 1) log(`FinMind ${i + 1}/${codes.length} 檔完成（本次 ${finmindCalls} 次請求）`)
 }
 
+// 附錄 N: shareholding (shares issued, foreign ownership) and day-trading
+// volume of every name ever in a top-150 list.
+if (VALIDATION && process.argv.includes('--chips2')) {
+  const CHIP2: [string, string][] = [
+    ['TaiwanStockShareholding', '2013-01-01'],
+    ['TaiwanStockDayTrading', '2014-01-01'],
+  ]
+  log(`附錄 N 另需 ${codes.length} 檔 × ${CHIP2.length} 種資料，約 ${codes.length * CHIP2.length} 次請求`)
+  for (const [i, code] of codes.entries()) {
+    for (const [dataset, start] of CHIP2) await finmind(dataset, code, start)
+    if ((i + 1) % 20 === 0 || i === codes.length - 1) log(`附錄 N ${i + 1}/${codes.length} 檔完成（本次 ${finmindCalls} 次請求）`)
+  }
+}
+
 // 附錄 L: the mid caps (ranks 151–300) not in any top-150 list, with
 // prices, dividends, revenue and statements only.
 if (VALIDATION && process.argv.includes('--mid')) {

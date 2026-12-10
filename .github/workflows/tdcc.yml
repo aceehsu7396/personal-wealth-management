@@ -1,0 +1,49 @@
+name: TDCC weekly record
+
+# Saturday, Sunday and Tuesday at 11:07 Taiwan time: the week's 集保戶股權
+# 分散表 (only the latest week is public), summarised per code and kept on
+# the tdcc-history branch, so large-holder shares can be checked forward
+# after a year (handbook 附錄 N §7). A week already kept is skipped, so the
+# extra runs only cover a failed or late one. Odd minutes, since GitHub
+# often drops schedules on the hour.
+on:
+  schedule:
+    - cron: '7 3 * * 0,2,6'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: tdcc
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: tdcc-history
+          path: history
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Fetch the week
+        run: npx tsx scripts/tdcc-snapshot.mts history/weeks
+      - name: Save it on the tdcc-history branch
+        working-directory: history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add weeks
+          if git diff --cached --quiet; then
+            echo "這一週已經有紀錄"
+            exit 0
+          fi
+          git commit -m "TDCC week $(ls weeks | sort | tail -1 | sed 's/\.json$//')"
+          git push
