@@ -50,6 +50,18 @@ describe('low_vol_rotation', () => {
     const r = run({ template: 'low_vol_rotation', params: { volDays: 10, topK: 1 }, data, eligible: (s) => s !== 'TW:2222' })
     expect([...new Set(r.trades.map((t) => t.symbol))]).toEqual(['TW:3333'])
   })
+
+  it('with a momentum pool, picks the strongest 12-1 month return among the calmest names', () => {
+    // 1111 calmest and flat; 2222 a little less calm, rising; 3333 the
+    // strongest riser but far too volatile for a pool of 2.
+    const n = 320
+    const path = (swing: number, drift: number) => Array.from({ length: n }, (_, i) => 100 * (1 + (i % 2 === 0 ? swing : -swing)) * (1 + i * drift))
+    const data = { 'TW:1111': bars(path(0.002, 0.0001)), 'TW:2222': bars(path(0.004, 0.003)), 'TW:3333': bars(path(0.03, 0.006)) }
+    const held = (momentumPool: number) => [...new Set(run({ template: 'low_vol_rotation', params: { volDays: 20, topK: 1, momentumPool }, data }).trades.map((t) => t.symbol))]
+    expect(held(0)).toEqual(['TW:1111'])
+    expect(held(2)).toEqual(['TW:2222'])
+    expect(held(3)).toEqual(['TW:3333'])
+  })
 })
 
 describe('momentum_rotation skipMonths', () => {

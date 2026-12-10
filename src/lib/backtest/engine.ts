@@ -757,13 +757,17 @@ function rankMomentum(params: Record<string, number>, data: Record<string, Symbo
   return scored.slice(0, Math.max(1, params.topK)).map((x) => x.s)
 }
 
-// Low-volatility rotation: the K names with the lowest volatility.
+// Low-volatility rotation: the K names with the lowest volatility. With a
+// momentum pool (handbook 附錄 Q), the K strongest 12-1 month returns among
+// the pool's lowest-volatility names.
 function rankLowVol(params: Record<string, number>, data: Record<string, SymbolData>, date: string, eligible?: (symbol: string) => boolean): string[] {
-  return volatilities(data, date)
+  const calmest = volatilities(data, date)
     .filter(({ s }) => !eligible || eligible(s))
     .sort((a, b) => a.vol - b.vol || a.s.localeCompare(b.s))
-    .slice(0, Math.max(1, params.topK))
-    .map((x) => x.s)
+  const pool = params.momentumPool ?? 0
+  if (pool <= 0) return calmest.slice(0, Math.max(1, params.topK)).map((x) => x.s)
+  const inPool = new Set(calmest.slice(0, pool).map((x) => x.s))
+  return rankMomentum({ lookbackMonths: 12, skipMonths: 1, topK: params.topK }, data, date, (s) => inPool.has(s))
 }
 
 function volatilities(data: Record<string, SymbolData>, date: string): { s: string; vol: number }[] {

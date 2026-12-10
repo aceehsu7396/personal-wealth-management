@@ -455,6 +455,13 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
         typical: '股票池 30 檔以上時用 10；附錄 I 登記的驗證用 10。',
         pitfall: 'K 不能大於股票池的檔數；股票池太小時，排名沒有意義。',
       }),
+      p('momentumPool', '動能挑選的股票池（0 不用）', 0, 0, 100, 5, {
+        meaning: '先取波動最低的這麼多檔，再從中挑過去 12 個月（扣掉最近 1 個月）漲最多的 K 檔；0 表示不看動能，就是原本的低波動前 K。',
+        higher: '股票池越大，越偏向動能、離低波動越遠。',
+        lower: '股票池越小，越接近原本的低波動前 K。',
+        typical: '附錄 Q 登記的試驗用 30。',
+        pitfall: '股票池要大於 K；附錄 Q 的驗證結果出來之前，只當研究用。',
+      }),
     ],
     multiSymbol: true,
     backtestable: true,
