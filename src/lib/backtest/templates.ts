@@ -460,7 +460,7 @@ export const STRATEGY_TEMPLATES: Record<StrategyTemplate, TemplateDefinition> = 
         higher: '股票池越大，越偏向動能、離低波動越遠。',
         lower: '股票池越小，越接近原本的低波動前 K。',
         typical: '附錄 Q 登記的試驗用 30。',
-        pitfall: '股票池要大於 K；附錄 Q 的驗證結果出來之前，只當研究用。',
+        pitfall: '股票池要大於 K。附錄 Q 用 30 驗證「無效」（扣掉運氣後機率 0.946，差一點沒到 0.95），只當研究用。',
       }),
     ],
     multiSymbol: true,

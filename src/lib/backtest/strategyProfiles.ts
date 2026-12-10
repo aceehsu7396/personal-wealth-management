@@ -64,6 +64,7 @@ export const STRATEGY_PROFILES: Record<string, StrategyProfile> = {
   'v-revenue-drift': { ...failed('S13', true, '多賺', '附錄 I S13：報酬與子期間都勝出，但扣掉運氣後機率 0.851；回撤 −51%'), observing: true },
   'v-earnings-drift': { ...failed('S14', true, '多賺', '附錄 I S14：報酬與子期間都勝出，但扣掉運氣後機率 0.914；回撤 −52%'), observing: true },
   'v-dual-surprise': { purpose: '多賺', status: '未通過', basis: '附錄 L L3：報酬與三段子期間都勝出，但扣掉運氣後機率 0.855；回撤 −47%' },
+  'v-low-vol-momentum': { purpose: '少賠', status: '未通過', basis: '附錄 Q Q2：少賠勝過名單全買、三段子期間都通過，但扣掉運氣後機率 0.946（24 個試驗）；回撤比低波動前 10 深約 10 個百分點' },
   'v-ma-margin-filter': failed('F1', true, '少賠', '附錄 I F1：比不加濾網好，但扣掉運氣後機率 0.698'),
   'v-ma-short-filter': failed('F2', true, '少賠', '附錄 I F2：只比不加濾網多 0.3 個百分點'),
   // The comparison set.

@@ -309,6 +309,22 @@ export const STARTER_STRATEGIES: StarterStrategy[] = [
     risk: '回撤接近 50%；同時成立的檔數少，常常空手',
   },
   {
+    id: 'v-low-vol-momentum',
+    card: {
+      name: '低波動＋動能（每月換股）',
+      template: 'low_vol_rotation',
+      params: { volDays: 250, topK: 10, momentumPool: 30 },
+      symbols: LOW_VOL_POOL.symbols,
+      edge: '保守公式（Blitz 與 van Vliet 2018）：在波動低的股票裡再挑動能強的，想保留低波動的少賠，又多賺一點。原版還加發放殖利率，這裡依附錄 F 不用。',
+      entryRules: '每月最後一個交易日收盤，先取過去 250 日日報酬標準差最低的 30 檔，再依過去 12 個月（扣掉最近 1 個月）的報酬，隔天開盤等權買進最高的 10 檔',
+      exitRules: '下次每月調整時跌出前 10 名就賣出；不設停損',
+      riskPerTradePercent: 1,
+      notes: '手冊附錄 Q（Q2）驗證「無效」但差一點通過：樣本外少賠勝過名單全買、三段子期間都通過、平倉 423 筆；扣掉試 24 次的運氣後機率 0.946，未達 0.95。全期年化 16.6%、回撤 −26.4%；樣本外年化 27.2%、回撤 −23.2%（低波動前 10 為 18.9%、−12.5%）。股票池和低波動前 10 相同，每季一起更新。只供研究或觀察。',
+    },
+    suits: '研究低波動的變化版',
+    risk: '回撤比低波動前 10 深約 10 個百分點；動能反轉時會換到較弱的股票',
+  },
+  {
     id: 'v-ma-margin-filter',
     card: {
       name: '均線交叉＋融資濾網',
