@@ -9,6 +9,7 @@ import { ENTRY_METHOD_LABELS, METHOD_OF, scanItem, trailingStop, type ScanItem }
 import { formatSymbol } from '../backtest/templates'
 import { cadenceOf, lastDecisionDate, WEEKDAY_LABELS } from '../backtest/weekly'
 import { poolOf } from './fund'
+import { experimentChecks, experimentEntry, experimentOf, experimentOver, experimentState } from './experiment'
 
 // The paper-trading entry-exit assistant (handbook 10 §7): the linked
 // strategy card's signals turned into orders sized by risk, with a stop on
@@ -172,6 +173,10 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
   const { k, protective } = stopWidth(strategy, regime)
   const noStop = ruleHasNoStop(strategy)
   const slots = resolveParams(strategy.template, strategy.params).topK ?? 1
+  // The experiment sleeve (handbook 10 §7「實驗部位」): its own capital, loss cap and
+  // target in place of the per-trade rule; judged on the latest close date.
+  const sleeveRule = experimentOf(policy, strategy)
+  const exp = sleeveRule ? experimentState(sleeveRule, account, statuses[0]?.date ?? '') : null
   const sleeve = sleeveOf(others(account, accounts), account.market, funds)
   const equity = sleeve.capital
   let cash = sleeve.cash
@@ -188,10 +193,14 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
       outcome: 'pending' as const,
       ...(st.decidesOn ? { decidesOn: st.decidesOn } : {}),
       ...(st.levels ? { levels: st.levels } : {}),
-      ...(!p && st.atr && !noStop ? { stopEstimate: round2(st.close - k * st.atr) } : {}),
+      ...(!p && st.atr && !noStop && !exp ? { stopEstimate: round2(st.close - k * st.atr) } : {}),
     }
     if (p) {
       const stop = p.stopLoss
+      if (exp && experimentOver(exp)) {
+        out.push({ ...base, kind: 'exit', side: 'sell', shares: p.shares, basis: [exp.reason, '照實驗規則全部賣出'] })
+        continue
+      }
       if (st.state === 'exit') {
         out.push({ ...base, kind: 'exit', side: 'sell', shares: p.shares, basis: ['策略出場訊號：全部賣出'] })
         continue
@@ -224,6 +233,16 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
     }
     if (st.state !== 'enter') {
       out.push({ ...base, kind: st.state === 'exit' || st.state === 'hold' ? 'wait' : st.state })
+      continue
+    }
+    if (exp) {
+      if (exp.status !== 'active') {
+        out.push({ ...base, kind: 'wait', basis: [exp.reason] })
+        continue
+      }
+      const size = experimentEntry(exp, st.close, cash)
+      cash -= size.shares * st.close
+      out.push({ ...base, kind: 'enter', side: 'buy', shares: size.shares, stopLoss: size.stopLoss, basis: size.basis })
       continue
     }
     if (noStop) {
@@ -281,6 +300,16 @@ export function orderChecks(input: OrderCheckInput): OrderCheck[] {
   out.push({ level: 'required', text: age <= STALE_DAYS ? `價格是最近的收盤（${date}）` : `價格太舊（${date || '沒有日期'}），請先更新收盤價`, passed: age <= STALE_DAYS })
   if (side === 'sell') return out
   const sleeve = sleeveOf(others(account, input.accounts), account.market, input.funds)
+  // An experiment card: its sleeve's capital and loss cap replace the
+  // per-trade and open-risk limits (handbook 10 §7「實驗部位」).
+  const sleeveRule = experimentOf(policy, strategy)
+  if (sleeveRule) {
+    const s = experimentState(sleeveRule, account, today)
+    for (const c of experimentChecks(s, { price, shares, stopLoss })) out.push({ level: 'required', ...c })
+    const cost = shares * price * 1.002
+    out.push({ level: 'required', text: cost <= sleeve.cash ? `現金足夠（需約 ${money(cost)}）` : `現金不足：需約 ${money(cost)}，可用 ${money(sleeve.cash)}`, passed: cost <= sleeve.cash && shares > 0 })
+    return out
+  }
   const hasStop = stopLoss !== undefined && stopLoss > 0 && stopLoss < price
   if (ruleHasNoStop(strategy) && !hasStop) {
     // The validated rules have no stop: an equal 1/K slot instead.

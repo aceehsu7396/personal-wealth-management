@@ -12,10 +12,11 @@ export const marketOfSymbols = (symbols: string[]): PaperAccount['market'] => (s
 // Only the first strategy of a market asks how much money the pool starts with.
 export const needsFund = (accounts: PaperAccount[], market: PaperAccount['market'], funds?: PaperFunds) => funds?.[market] === undefined && !accounts.some((a) => a.market === market)
 
-export function paperAccountDraft(strategy: Pick<TradingStrategy, 'id' | 'name'> | undefined, market: PaperAccount['market'], name = ''): NewPaperAccount {
+export function paperAccountDraft(strategy: Pick<TradingStrategy, 'id' | 'name' | 'experiment'> | undefined, market: PaperAccount['market'], name = ''): NewPaperAccount {
   return {
     name: name.trim() || (strategy ? strategy.name : '自由練習'),
     strategyId: strategy?.id,
+    ...(strategy?.experiment ? { experiment: true } : {}),
     market,
     initialCash: 0,
     cash: 0,

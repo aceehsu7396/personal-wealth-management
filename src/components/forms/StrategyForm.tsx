@@ -40,6 +40,8 @@ export function StrategyForm({ initial, draft, defaultRiskPercent, onSubmit, onC
   const [exitRules, setExitRules] = useState(start?.exitRules ?? STRATEGY_TEMPLATES[start?.template ?? 'ma_cross'].exit)
   const [risk, setRisk] = useState(String(start?.riskPerTradePercent ?? defaultRiskPercent))
   const [notes, setNotes] = useState(start?.notes ?? '')
+  const experimentSleeve = useAppStore((s) => s.investmentPolicy.experiment)
+  const [experiment, setExperiment] = useState(initial?.experiment ?? draft?.experiment ?? false)
   const [suits, setSuits] = useState(entry?.suits ?? '')
   const [riskText, setRiskText] = useState(entry?.risk ?? '')
   const [inCompare, setInCompare] = useState(entry?.inCompare ?? true)
@@ -113,6 +115,8 @@ export function StrategyForm({ initial, draft, defaultRiskPercent, onSubmit, onC
       riskPerTradePercent: riskPercent,
       notes: notes.trim(),
       ...cadenceFields(true),
+      // Off clears it, so an edited card can leave the sleeve.
+      experiment: experimentSleeve !== null && experiment ? true : undefined,
     })
   }
 
@@ -218,6 +222,14 @@ export function StrategyForm({ initial, draft, defaultRiskPercent, onSubmit, onC
           <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
             投資政策上限 {defaultRiskPercent}%；策略卡可以設得更低（例如新策略 0.5%），高於上限時以上限為準。回測的風險部位法與實單的交易前檢核都會用這個值。
           </p>
+          {experimentSleeve && (
+            <label className="mt-2 flex items-start gap-2 text-xs text-gray-700 dark:text-gray-300">
+              <input type="checkbox" className="mt-0.5" checked={experiment} onChange={(e) => setExperiment(e.target.checked)} />
+              <span>
+                屬於「{experimentSleeve.name}」：虛擬帳戶依投資政策的實驗部位下單（本金 {experimentSleeve.capital.toLocaleString()} 元、虧損上限 {experimentSleeve.maxLoss.toLocaleString()} 元），不套用上面的每筆風險
+              </span>
+            </label>
+          )}
         </div>
       )}
       <Field label="備註（適用的市場環境、已知弱點）">

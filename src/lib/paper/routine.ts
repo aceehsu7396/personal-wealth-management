@@ -185,7 +185,10 @@ export async function adviseAccount({ account, strategy, policy, regime, today, 
     ]
     return notes.length > 0 ? { ...i, basis: [...i.basis, ...notes] } : i
   })
-  return withSnapshot(account, items, new Date().toISOString())
+  // Kept in step with the card, so the pool leaves its stops out of the
+  // ordinary open risk (handbook 10 §7「實驗部位」).
+  const flagged = strategy.experiment ? { ...account, experiment: true } : account.experiment ? { ...account, experiment: undefined } : account
+  return withSnapshot(flagged, items, new Date().toISOString())
 }
 
 // Accounts the daily routine gives suggestions: linked to a card in paper

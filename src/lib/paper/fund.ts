@@ -48,7 +48,9 @@ export function poolOf(accounts: PaperAccount[], market: Market, funds?: PaperFu
   const pendingBuys = mine.reduce((s, a) => s + pendingBuyValue(a), 0)
   let openRisk = 0
   let unstopped = 0
-  for (const a of mine)
+  // The experiment sleeve has its own loss cap: its stops stay out of the
+  // open risk the ordinary trading cards share.
+  for (const a of mine.filter((x) => !x.experiment))
     for (const p of a.positions) {
       if (p.stopLoss === undefined) unstopped += 1
       else openRisk += p.shares * Math.max(p.lastPrice - p.stopLoss, 0)

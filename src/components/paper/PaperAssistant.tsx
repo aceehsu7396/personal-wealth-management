@@ -6,6 +6,7 @@ import { coachPrompt } from '../../lib/ai/prompts/agents'
 import { PromptPanel } from '../ai/PromptPanel'
 import { formatSymbol } from '../../lib/backtest/templates'
 import { cardProfile } from '../../lib/backtest/library'
+import { experimentOf, experimentState } from '../../lib/paper/experiment'
 import { ADVICE_LABELS, Badge, Disclosure, type Tone } from '../ui'
 import { inputClass } from '../forms/FormField'
 
@@ -204,6 +205,9 @@ export function PaperAssistant(ctx: Ctx) {
   const ex = executionOf(account)
   const summary = adviceSummary(items)
   const week = weeklyReview(account, ctx.today)
+  // The experiment sleeve's progress (handbook 10 §7「實驗部位」).
+  const sleeveRule = experimentOf(ctx.policy, strategy)
+  const exp = sleeveRule ? experimentState(sleeveRule, account, ctx.today) : null
   const profile = cardProfile(strategy)
   const control = profile?.status === '未通過' && !profile.observing
   const observing = profile?.status === '未通過' && !!profile.observing
@@ -213,6 +217,7 @@ export function PaperAssistant(ctx: Ctx) {
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold text-gray-900 dark:text-gray-100">進出場助手</h3>
         <span className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+          {exp && <Badge tone="info">{exp.sleeve.name}</Badge>}
           {control && <Badge tone="warn">對照組</Badge>}
           {observing && <Badge tone="info">觀察組</Badge>}
           <Badge tone={backtestPassed ? 'good' : 'warn'}>{backtestPassed ? '回測已通過' : '回測未通過'}</Badge>
@@ -220,6 +225,13 @@ export function PaperAssistant(ctx: Ctx) {
           {snap && `・資料日期 ${snap.date}`}
         </span>
       </div>
+      {exp && (
+        <p className="mt-2 text-sm text-gray-700 dark:text-gray-300">
+          {exp.sleeve.name}：本金 {exp.sleeve.capital.toLocaleString()} 元・目標 +{exp.sleeve.target.toLocaleString()} 元・虧損上限 {exp.sleeve.maxLoss.toLocaleString()} 元
+          {exp.sleeve.start || exp.sleeve.end ? `・期間 ${exp.sleeve.start || '未定'}～${exp.sleeve.end || '未定'}` : ''}。目前損益 {Math.round(exp.pnl).toLocaleString()} 元
+          {exp.status === 'active' ? `，離目標還差 ${Math.max(0, Math.round(exp.sleeve.target - exp.pnl)).toLocaleString()} 元，還可虧 ${Math.round(exp.room).toLocaleString()} 元。` : `。${exp.reason}。`}
+        </p>
+      )}
       {control && (
         <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">
           對照組：這個策略未通過驗證（{profile!.basis}）。結果用來和通過的策略對照，不作為實單依據。

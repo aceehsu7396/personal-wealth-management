@@ -422,7 +422,8 @@ function templateSignal(template: StrategyTemplate, params: Record<string, numbe
     const [f, s, f0, s0] = [ind.fast[i], ind.slow[i], ind.fast[before], ind.slow[before]]
     if (before < 0) return null
     if ([f, s, f0, s0].some(Number.isNaN)) return null
-    if (!pos && f > s && f0 <= s0) return { side: 'buy', reason: 'signal', atrAtSignal: d.atr[i] }
+    // holdAbove: above is enough, no cross needed (a trend filter).
+    if (!pos && f > s && (f0 <= s0 || params.holdAbove > 0)) return { side: 'buy', reason: 'signal', atrAtSignal: d.atr[i] }
     if (pos && f < s) return { side: 'sell', reason: 'signal' }
   } else if (template === 'donchian') {
     if (!pos && closes[i] > ind.high[i]) return { side: 'buy', reason: 'signal', atrAtSignal: d.atr[i] }

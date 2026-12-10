@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { z } from 'zod'
@@ -146,6 +146,7 @@ export function InvestmentPolicyForm() {
   }, [watch, setInvestmentPolicy])
 
   return (
+    <>
     <form className="grid grid-cols-1 gap-5 sm:grid-cols-2">
       {FIELDS.map((f) => (
         <Field key={f.name} label={f.label} error={errors[f.name]?.message}>
@@ -164,5 +165,56 @@ export function InvestmentPolicyForm() {
         </Field>
       ))}
     </form>
+    <ExperimentSleeveForm />
+    </>
+  )
+}
+
+// The one-off experiment sleeve (handbook 10 §7「實驗部位」): its own capital, loss
+// cap, target and period; cards marked as experiment trade it instead of
+// the per-trade rule. Saved as typed; re-sign the policy after a change.
+function ExperimentSleeveForm() {
+  const experiment = useAppStore((s) => s.investmentPolicy.experiment)
+  const setInvestmentPolicy = useAppStore((s) => s.setInvestmentPolicy)
+  const [draft, setDraft] = useState(() => ({
+    name: experiment?.name ?? '休假實驗部位',
+    capital: String(experiment?.capital ?? 500000),
+    maxLoss: String(experiment?.maxLoss ?? 100000),
+    target: String(experiment?.target ?? 100000),
+    start: experiment?.start ?? '',
+    end: experiment?.end ?? '',
+  }))
+  const save = (next: typeof draft) => {
+    setDraft(next)
+    const [capital, maxLoss, target] = [Number(next.capital), Number(next.maxLoss), Number(next.target)]
+    if (capital > 0 && maxLoss > 0 && maxLoss <= capital && target > 0) {
+      setInvestmentPolicy({ experiment: { name: next.name.trim() || '休假實驗部位', capital, maxLoss, target, start: next.start, end: next.end } })
+    }
+  }
+  const field = (key: keyof typeof draft, label: string, type: 'text' | 'number' | 'date', step?: string) => (
+    <Field label={label}>
+      <input type={type} step={step} className={inputClass} value={draft[key]} onChange={(e) => save({ ...draft, [key]: e.target.value })} />
+    </Field>
+  )
+  return (
+    <div className="mt-6 rounded-md border border-gray-200 p-4 dark:border-gray-700">
+      <label className="flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-gray-100">
+        <input type="checkbox" checked={experiment !== null} onChange={(e) => (e.target.checked ? save(draft) : setInvestmentPolicy({ experiment: null }))} />
+        實驗部位（選用）
+      </label>
+      <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+        一次性的實驗：用自己的本金、虧損上限和目標，在期間內交易一次。標為「實驗部位」的策略卡不套用每筆風險與局勢倍數，改受這裡的上限約束；達到目標、虧損上限或期滿就全部賣出，不再進場。說明見手冊 10 §7「實驗部位」。修改後請重新簽署投資政策。
+      </p>
+      {experiment !== null && (
+        <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
+          {field('name', '名稱', 'text')}
+          {field('capital', '本金（元）', 'number', '10000')}
+          {field('maxLoss', '虧損上限（元，虧到就停止）', 'number', '10000')}
+          {field('target', '目標（元，賺到就全部賣出）', 'number', '10000')}
+          {field('start', '開始日', 'date')}
+          {field('end', '結束日（期滿全部賣出）', 'date')}
+        </div>
+      )}
+    </div>
   )
 }

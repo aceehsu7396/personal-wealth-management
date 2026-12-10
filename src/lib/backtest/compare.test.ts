@@ -34,8 +34,8 @@ describe('DEFAULT_COMPARE_SET', () => {
     expect(DEFAULT_COMPARE_SET.filter((e) => e.role === 'signal').map((e) => e.key)).toEqual(['ma_cross', 'ma_200', 'donchian', 'rsi_reversion', 'chip_flow'])
     expect(DEFAULT_COMPARE_SET.filter((e) => e.role === 'benchmark').map((e) => e.template)).toEqual(['buy_hold', 'dca'])
     // The entry filters default to off (0).
-    expect(DEFAULT_COMPARE_SET.find((e) => e.key === 'ma_200')?.params).toEqual({ fast: 1, slow: 200, atrStop: 0, marginRiseMax: 0, shortRiseMax: 0 })
-    expect(DEFAULT_COMPARE_SET.find((e) => e.key === 'ma_cross')?.params).toEqual({ fast: 20, slow: 120, atrStop: 3, marginRiseMax: 0, shortRiseMax: 0 })
+    expect(DEFAULT_COMPARE_SET.find((e) => e.key === 'ma_200')?.params).toEqual({ fast: 1, slow: 200, atrStop: 0, holdAbove: 0, marginRiseMax: 0, shortRiseMax: 0 })
+    expect(DEFAULT_COMPARE_SET.find((e) => e.key === 'ma_cross')?.params).toEqual({ fast: 20, slow: 120, atrStop: 3, holdAbove: 0, marginRiseMax: 0, shortRiseMax: 0 })
   })
 })
 

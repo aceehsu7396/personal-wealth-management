@@ -271,3 +271,16 @@ describe('dual_surprise and the market filter', () => {
     expect(r.trades.find((t) => t.symbol === 'TW:2330')).toMatchObject({ entryDate: '2024-06-03', exitDate: '2024-06-11' })
   })
 })
+
+describe('ma_cross holdAbove', () => {
+  it('buys a price already above its average only when told to hold above', () => {
+    // Rising every day: the close stays above its 5-day average from the
+    // first day both exist, so there is never a cross.
+    const b = bars(Array.from({ length: 20 }, (_, i) => 100 + i))
+    const waits = run({ template: 'ma_cross', params: { fast: 1, slow: 5, atrStop: 0 }, data: { 'TW:1111': b } })
+    expect(waits.trades).toHaveLength(0)
+    // Day 5 (the first with yesterday's average too) decides; bought the next open.
+    const holds = run({ template: 'ma_cross', params: { fast: 1, slow: 5, atrStop: 0, holdAbove: 1 }, data: { 'TW:1111': b } })
+    expect(holds.trades[0].entryDate).toBe(b[6].date)
+  })
+})

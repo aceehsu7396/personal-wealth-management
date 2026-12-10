@@ -436,6 +436,21 @@ export const PerformanceReviewSchema = z.object({
 })
 export type PerformanceReview = z.infer<typeof PerformanceReviewSchema>
 
+// A one-off experiment sleeve (handbook 10 §7「實驗部位」): its own capital, loss
+// cap and target for a fixed period. Cards marked as experiment are sized
+// and checked by these instead of the per-trade risk rule; reaching the
+// target, the loss cap or the end sells everything, once.
+export const ExperimentSleeveSchema = z.object({
+  name: z.string().default('休假實驗部位'),
+  capital: z.number(),
+  maxLoss: z.number(),
+  target: z.number(),
+  // YYYY-MM-DD, or '' while the dates are not set.
+  start: z.string().default(''),
+  end: z.string().default(''),
+})
+export type ExperimentSleeve = z.infer<typeof ExperimentSleeveSchema>
+
 export const InvestmentPolicySchema = z.object({
   targetYears: z.number(),
   coreTwEquityPercent: z.number(),
@@ -463,6 +478,7 @@ export const InvestmentPolicySchema = z.object({
   targetVolatilityPercent: z.number().default(15),
   // Broker commission discount on the posted 0.1425% (1 = no discount).
   brokerFeeDiscount: z.number().default(1),
+  experiment: ExperimentSleeveSchema.nullable().default(null),
   signedAt: z.string().optional(),
   updatedAt: z.string(),
 })
@@ -625,6 +641,7 @@ export function createDefaultInvestmentPolicy(): InvestmentPolicy {
     monthlyLossLimitPercent: 6,
     targetVolatilityPercent: 15,
     brokerFeeDiscount: 1,
+    experiment: null,
     updatedAt: new Date().toISOString(),
   }
 }
@@ -682,6 +699,8 @@ export const TradingStrategySchema = z.object({
   riskPerTradePercent: z.number().default(1),
   status: StrategyStatusSchema,
   notes: z.string().default(''),
+  // Traded in the policy's experiment sleeve (its capital and loss cap).
+  experiment: z.boolean().optional(),
   // Absent = daily; decisionDay absent = the site-wide setting.
   cadence: CadenceSchema.optional(),
   decisionDay: DecisionDaySchema.optional(),
@@ -882,6 +901,9 @@ export const PaperAccountSchema = z.object({
   // The latest close of every symbol the account follows (its card's
   // symbols, positions and open orders), whatever the card's template.
   quotes: z.record(z.string(), z.object({ price: z.number(), date: z.string() })).optional(),
+  // Linked to an experiment card: its stop risk stays out of the pool's
+  // open-risk limit, which is for the ordinary trading cards.
+  experiment: z.boolean().optional(),
   createdAt: z.string(),
 })
 export type PaperAccount = z.infer<typeof PaperAccountSchema>
