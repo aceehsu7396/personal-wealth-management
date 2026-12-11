@@ -88,18 +88,28 @@ try {
 }
 
 // Funds the list left out, one by one; for a fund kept from before, its
-// currency stays the previous one's when the source gives none.
+// currency stays the previous one's when the source gives none. When the
+// source does not answer at all (the list failed too), three failures in
+// a row end it: up to 200 timeouts would hold the deploy, and the last
+// published NAVs stay.
 const fetched: FundRow[] = []
 let missing = 0
+let failedInRow = 0
 const before = new Map(previous.map((f) => [f[0], f]))
 for (const code of singleFetches(previous, funds, watch)) {
   try {
     const f = await single(code)
+    failedInRow = 0
     if (f) fetched.push(f[4] ? f : [f[0], f[1], f[2], f[3], before.get(code)?.[4] ?? ''])
     else missing += 1
   } catch (error) {
     missing += 1
+    failedInRow += 1
     if (missing <= 3) errors.push(`基金淨值 ${code}：${error instanceof Error ? error.message : String(error)}`)
+    if (failedInRow >= 3) {
+      errors.push('基金淨值：連續 3 檔取不到，資料來源沒有回應，停止逐檔補抓')
+      break
+    }
   }
   await sleep(1000)
 }
