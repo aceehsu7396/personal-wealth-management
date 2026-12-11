@@ -26,11 +26,14 @@ interface Row {
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+// A source that accepts the connection but never answers would hold the
+// deploy for minutes per request: give each request 30 seconds.
+const REQUEST_MS = 30_000
 
 async function page(n: number): Promise<{ rows: Row[]; last: number }> {
   // A fixed order keeps pages from overlapping while the list updates.
   const url = `${API}?keyword=&page=${n}&limit=${PAGE}&order=cnyesId&sort=asc&fields=${FIELDS}`
-  const response = await fetch(url, { headers: { 'User-Agent': UA } })
+  const response = await fetch(url, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(REQUEST_MS) })
   if (!response.ok) throw new Error(`${response.status} ${url}`)
   const json = (await response.json()) as { items: { data: Row[]; last_page: number } }
   return { rows: json.items.data, last: json.items.last_page }
@@ -45,7 +48,7 @@ const DETAIL = 'https://fund.api.cnyes.com/fund/api/v1/funds'
 
 // One fund's latest NAV, or null when the source has none.
 async function single(code: string): Promise<FundRow | null> {
-  const response = await fetch(`${DETAIL}/${encodeURIComponent(code)}`, { headers: { 'User-Agent': UA } })
+  const response = await fetch(`${DETAIL}/${encodeURIComponent(code)}`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(REQUEST_MS) })
   if (!response.ok) throw new Error(`${response.status} ${code}`)
   const json = (await response.json()) as { items?: { displayNameLocal?: string; nav?: number | null; priceDate?: number | null; classCurrencyName?: string | null } }
   const f = json.items
