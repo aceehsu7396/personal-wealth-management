@@ -24,7 +24,7 @@ import { claimRoutine, closeDue, releaseRoutine } from '../lib/paper/autoRoutine
 import { useJourney } from '../lib/useJourney'
 import { useRegime } from '../lib/market/useRegime'
 import { OrderCheckList, PaperAssistant } from '../components/paper/PaperAssistant'
-import { poolOf } from '../lib/paper/fund'
+import { accountMoney, poolOf } from '../lib/paper/fund'
 import { todayIsoDate } from '../lib/market/twse'
 import { describeAiError } from '../lib/ai/client'
 import { StatCard } from '../components/StatCard'
@@ -412,6 +412,8 @@ export function PaperPage() {
         })
       : null
   const pool = account ? poolOf(accounts, account.market, funds) : null
+  // The strategy's 資金上限, when it has one (handbook 10 §7.2).
+  const own = account && pool ? accountMoney(account, pool.available) : null
   const showOverview = overview && !creating && !leave && accounts.length > 0
   const showAccount = !!account && !!stats && !creating && !leave && !showOverview
   // The symbol whose suggestion is open, as 「table|symbol」 so the closes
@@ -590,7 +592,17 @@ export function PaperPage() {
         <>
           <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard label="策略損益" value={`${stats.pnl >= 0 ? '+' : '−'}${money(Math.abs(stats.pnl))}`} hint={`已實現 ${stats.realized >= 0 ? '+' : '−'}${money(Math.abs(stats.realized))}・未實現 ${stats.unrealized >= 0 ? '+' : '−'}${money(Math.abs(stats.unrealized))}${account.market === 'US' ? '（美元）' : ''}`} />
-            <StatCard label="持股市值" value={money(stats.holdings)} hint={pool && pool.equity > 0 ? `占總資金 ${pct(stats.holdings / pool.equity)}・現金池可用 ${money(pool.available)}` : undefined} />
+            <StatCard
+              label="持股市值"
+              value={money(stats.holdings)}
+              hint={
+                own
+                  ? `資金上限 ${money(own.budget)}・還可用 ${money(own.available)}（在總覽修改）`
+                  : pool && pool.equity > 0
+                    ? `占總資金 ${pct(stats.holdings / pool.equity)}・現金池可用 ${money(pool.available)}`
+                    : undefined
+              }
+            />
             <StatCard
               label="平倉交易"
               value={`${stats.closed} 筆`}

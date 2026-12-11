@@ -102,3 +102,15 @@ describe('paperOverview', () => {
     expect(t.available).toBeCloseTo(t.cash - 11_000)
   })
 })
+
+describe('資金上限 in the overview', () => {
+  it('shows each strategy’s budget and what is left, and adds the budgets up', () => {
+    const b = { ...buy(strategy('b'), 'TW:0050', 1000, 100), budget: 250_000 }
+    const o = paperOverview([b, strategy('c')], funds)
+    const row = o.strategies.find((r) => r.id === 'b')!
+    expect(row.budget).toBe(250_000)
+    expect(row.budgetLeft).toBeCloseTo(250_000 + b.cash)
+    expect(o.strategies.find((r) => r.id === 'c')!.budget).toBeUndefined()
+    expect(o.totals.find((t) => t.market === 'TW')).toMatchObject({ budgets: 250_000, budgeted: 1 })
+  })
+})

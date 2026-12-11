@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { PaperAccount, TradingStrategy } from '../storage/schema'
-import { leaveTracks, trackStates } from './leaveTracks'
+import { STOP_ATR_MULTIPLE } from '../research/signals'
+import { ENTRY_RULES } from '../trades/entrySignals'
+import { defaultBudgets, leaveTracks, TRACK_SHARES, trackStates } from './leaveTracks'
 
 const card = (over: Partial<TradingStrategy>): TradingStrategy => ({
   id: 'c',
@@ -31,13 +33,19 @@ describe('leave tracks', () => {
     expect(tracks.map((t) => t.card.template)).toEqual(['ma_cross', 'low_vol_rotation', 'discretionary', 'revenue_drift', 'earnings_drift'])
   })
 
-  it('gives track C one written pullback setup, with no leave dates in it', () => {
+  it('gives track C the site’s own 拉回 signal as its setup, with no leave dates in it', () => {
     const c = tracks.find((t) => t.key === 'C')!.card
-    expect(c.entryRules).toMatch(/200 日線/)
-    expect(c.entryRules).toMatch(/20 日線/)
-    expect(c.entryRules).toMatch(/2 倍 ATR/)
+    expect(c.entryRules).toContain(`200 日線比 ${ENTRY_RULES.slopeSessions} 個交易日前高`)
+    expect(c.entryRules).toContain(`20 日線上下 ${ENTRY_RULES.pullbackBand * 100}% 以內`)
+    expect(c.entryRules).toContain(`RSI(14) 在 ${ENTRY_RULES.pullbackRsiLow}～${ENTRY_RULES.pullbackRsiHigh} 之間`)
+    expect(c.entryRules).toContain(`${STOP_ATR_MULTIPLE} 倍 ATR`)
     expect(c.exitRules).toMatch(/2R/)
     expect(`${c.entryRules}${c.exitRules}`).not.toMatch(/\d+、\d+ 月/)
+  })
+
+  it('splits the pool into default budgets: half to B, a tenth to D', () => {
+    expect(defaultBudgets(500_000)).toEqual({ A: 100_000, B: 250_000, C: 100_000, D1: 25_000, D2: 25_000 })
+    expect(Object.values(TRACK_SHARES).reduce((a, b) => a + b, 0)).toBeCloseTo(1)
   })
 
   it('counts a card already playing a track, with its account', () => {

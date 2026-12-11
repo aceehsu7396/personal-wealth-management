@@ -904,6 +904,11 @@ export const PaperAccountSchema = z.object({
   // Linked to an experiment card: its stop risk stays out of the pool's
   // open-risk limit, which is for the ordinary trading cards.
   experiment: z.boolean().optional(),
+  // 資金上限 (handbook 10 §7.2): the most this strategy may put in, in its
+  // market's money. Its suggested shares and order checks then use its own
+  // money (this plus its profit) instead of the whole pool; absent, it
+  // sizes on the pool as before.
+  budget: z.number().positive().optional(),
   createdAt: z.string(),
 })
 export type PaperAccount = z.infer<typeof PaperAccountSchema>

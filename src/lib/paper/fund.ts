@@ -58,6 +58,28 @@ export function poolOf(accounts: PaperAccount[], market: Market, funds?: PaperFu
   return { market, capital, cash, holdings, equity: cash + holdings, pnl: cash + holdings - capital, pendingBuys, available: cash - pendingBuys, openRisk, unstopped }
 }
 
+// A strategy's own money under its 資金上限 (handbook 10 §7.2): the
+// budget plus its profit is its capital; the part not yet spent, less its
+// open buy orders, is what it may still use, never more than the pool's
+// available cash. Null when the strategy has no budget.
+export interface AccountMoney {
+  budget: number
+  capital: number
+  available: number
+}
+
+export function accountMoney(account: PaperAccount, poolAvailable = Infinity): AccountMoney | null {
+  if (account.budget === undefined || !(account.budget > 0)) return null
+  // cash is what the strategy moved (negative while it holds); initialCash
+  // is a pre-pool account's own money, already part of the pool's capital.
+  const unspent = account.budget + account.cash - account.initialCash
+  return {
+    budget: account.budget,
+    capital: Math.max(0, unspent + holdingsOf(account)),
+    available: Math.max(0, Math.min(unspent - pendingBuyValue(account), poolAvailable)),
+  }
+}
+
 // Markets with a fund or a strategy, TW first.
 export function marketsOf(accounts: PaperAccount[], funds?: PaperFunds): Market[] {
   return (['TW', 'US'] as const).filter((m) => funds?.[m] !== undefined || accounts.some((a) => a.market === m))

@@ -93,6 +93,60 @@ function CapitalEditor({ t }: { t: MarketTotal }) {
   )
 }
 
+// A strategy's 資金上限 (handbook 10 §7.2): with one, its suggested shares
+// and order checks use its own money instead of the whole pool. Saved on
+// the account; clearing it goes back to the pool.
+function BudgetEditor({ row, total }: { row: StrategyRow; total?: MarketTotal }) {
+  const replacePaperAccount = useAppStore((s) => s.replacePaperAccount)
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(row.budget ? String(Math.round(row.budget)) : '')
+  const next = Number(value)
+  const othersSum = (total?.budgets ?? 0) - (row.budget ?? 0)
+  const over = total && next > 0 ? othersSum + next - total.capital : 0
+  const save = (budget: number | undefined) => {
+    const account = useAppStore.getState().paperAccounts.find((a) => a.id === row.id)
+    if (!account) return
+    const { budget: _old, ...rest } = account
+    replacePaperAccount(budget === undefined ? rest : { ...rest, budget })
+    setEditing(false)
+  }
+  if (!editing)
+    return (
+      <span className="text-xs">
+        {row.budget ? (
+          <>
+            <span className="text-sm text-gray-900 dark:text-gray-100">{money(row.budget)}</span>
+            <span className="block text-gray-500 dark:text-gray-400">還可用 {money(row.budgetLeft ?? 0)}</span>
+          </>
+        ) : (
+          <span className="block text-gray-500 dark:text-gray-400">未設，用整個現金池</span>
+        )}
+        <button type="button" className={linkClass} onClick={() => setEditing(true)}>
+          {row.budget ? '修改' : '設定'}
+        </button>
+      </span>
+    )
+  return (
+    <div className="flex min-w-36 flex-col gap-1 text-xs">
+      <input type="number" min="0" step="10000" className={`${inputClass} w-32`} value={value} placeholder="例如 250000" onChange={(e) => setValue(e.target.value)} aria-label={`${row.name}的資金上限（元）`} />
+      <span className="flex flex-wrap gap-2">
+        <button type="button" disabled={!(next > 0)} className="rounded-md bg-indigo-600 px-2 py-0.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-50" onClick={() => save(next)}>
+          儲存
+        </button>
+        {row.budget !== undefined && (
+          <button type="button" className="text-gray-600 hover:underline dark:text-gray-400" onClick={() => save(undefined)}>
+            清除
+          </button>
+        )}
+        <button type="button" className="text-gray-600 hover:underline dark:text-gray-400" onClick={() => setEditing(false)}>
+          取消
+        </button>
+      </span>
+      {over > 0 && <span className="text-amber-700 dark:text-amber-400">各策略的上限合計會比投入資金多 {money(over)}，買進時可能現金不夠。</span>}
+    </div>
+  )
+}
+
 // The pool's equity against 0050 (when its prices are cached), both at 100.
 function poolPoints(accounts: PaperAccount[], market: Market, funds: PaperFunds, capital: number) {
   const history = poolHistory(accounts, market, funds)
@@ -198,6 +252,7 @@ export function PaperOverview({
       ),
       sortValue: (r) => r.name,
     },
+    { key: 'budget', label: '資金上限', render: (r) => <BudgetEditor key={`${r.id}${r.budget ?? ''}`} row={r} total={o.totals.find((t) => t.market === r.market)} />, sortValue: (r) => r.budget ?? 0 },
     { key: 'positions', label: '持股', numeric: true, render: (r) => (r.positions > 0 ? `${r.positions} 檔・${money(r.holdings)}` : '—'), sortValue: (r) => r.holdings },
     { key: 'realized', label: '已實現', numeric: true, render: (r) => <span className={upDown(r.realized)}>{signed(r.realized)}</span>, sortValue: (r) => r.realized },
     { key: 'unrealized', label: '未實現', numeric: true, render: (r) => <span className={upDown(r.unrealized)}>{signed(r.unrealized)}</span>, sortValue: (r) => r.unrealized },
@@ -242,6 +297,12 @@ export function PaperOverview({
               所有持股同時觸及停損時，約虧 {money(t.openRisk)} {UNIT[t.market]}；上限是總資金的 {OPEN_RISK_LIMIT_PERCENT}%，到了就不再開新部位。
               {t.unstopped > 0 && <span className="text-amber-700 dark:text-amber-400">{t.unstopped} 檔沒設停損，未計入。</span>}
             </p>
+            {t.budgeted > 0 && (
+              <p className={`mt-2 text-xs ${t.budgets > t.capital ? 'text-amber-700 dark:text-amber-400' : 'text-gray-600 dark:text-gray-400'}`}>
+                {t.budgeted} 個策略設了資金上限，合計 {money(t.budgets)} {UNIT[t.market]}
+                {t.budgets > t.capital ? `，比投入資金多 ${money(t.budgets - t.capital)}，買進時可能現金不夠。` : `；投入資金還有 ${money(t.capital - t.budgets)} 沒分配。`}
+              </p>
+            )}
             <div className="mt-2">
               <CapitalEditor key={t.capital} t={t} />
             </div>
@@ -280,7 +341,7 @@ export function PaperOverview({
         )}
       </Card>
 
-      <Card title="各策略" description="策略沒有自己的資金，只記錄它的持股與損益。點名稱看助手建議、下單與成交紀錄。">
+      <Card title="各策略" description="設了資金上限的策略，建議股數照它自己的上限算；沒設的照整個現金池算。點名稱看助手建議、下單與成交紀錄。">
         <DataTable rows={o.strategies} columns={strategyColumns} rowKey={(r) => r.id} />
       </Card>
     </div>

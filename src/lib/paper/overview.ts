@@ -3,7 +3,7 @@
 // the ones the last close update saved; TW and US are summed separately,
 // never converted.
 import type { PaperAccount, PaperFunds } from '../storage/schema'
-import { holdingsOf, marketsOf, pendingBuyValue, poolOf, strategyPnl, type Market, type Pool } from './fund'
+import { accountMoney, holdingsOf, marketsOf, pendingBuyValue, poolOf, strategyPnl, type Market, type Pool } from './fund'
 
 export type { Market } from './fund'
 
@@ -20,6 +20,9 @@ export interface StrategyRow {
   // Profit as a share of the pool's capital.
   pnlShare: number
   pendingBuys: number
+  // Its 資金上限 and what it may still spend under it, when set.
+  budget?: number
+  budgetLeft?: number
 }
 
 export interface HoldingRow {
@@ -57,6 +60,9 @@ export interface MarketTotal extends Pool {
   totalReturn: number
   cashShare: number
   openRiskShare: number
+  // The strategies' 資金上限 added up, and how many have one.
+  budgets: number
+  budgeted: number
 }
 
 export interface PaperOverview {
@@ -72,9 +78,13 @@ const ratio = (a: number, b: number) => (b > 0 ? a / b : 0)
 export function paperOverview(accounts: PaperAccount[], funds?: PaperFunds): PaperOverview {
   const totals: MarketTotal[] = marketsOf(accounts, funds).map((market) => {
     const pool = poolOf(accounts, market, funds)
-    const mine = accounts.filter((a) => a.market === market).map(strategyPnl)
+    const inMarket = accounts.filter((a) => a.market === market)
+    const mine = inMarket.map(strategyPnl)
+    const withBudget = inMarket.filter((a) => a.budget !== undefined && a.budget > 0)
     return {
       ...pool,
+      budgets: withBudget.reduce((s, a) => s + (a.budget ?? 0), 0),
+      budgeted: withBudget.length,
       strategies: mine.length,
       unrealized: mine.reduce((s, r) => s + r.unrealized, 0),
       realized: mine.reduce((s, r) => s + r.realized, 0),
@@ -87,7 +97,9 @@ export function paperOverview(accounts: PaperAccount[], funds?: PaperFunds): Pap
 
   const strategies: StrategyRow[] = accounts.map((a) => {
     const { pnl, realized, unrealized } = strategyPnl(a)
+    const own = accountMoney(a, totalOf(a.market)?.available)
     return {
+      ...(own ? { budget: own.budget, budgetLeft: own.available } : {}),
       id: a.id,
       name: a.name,
       market: a.market,

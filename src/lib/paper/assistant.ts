@@ -8,7 +8,7 @@ import { allows, type RegimeContext } from '../market/regime'
 import { ENTRY_METHOD_LABELS, METHOD_OF, scanItem, trailingStop, type ScanItem } from '../trades/tradePlan'
 import { formatSymbol } from '../backtest/templates'
 import { cadenceOf, lastDecisionDate, WEEKDAY_LABELS } from '../backtest/weekly'
-import { poolOf } from './fund'
+import { accountMoney, poolOf } from './fund'
 import { experimentChecks, experimentEntry, experimentOf, experimentOver, experimentState } from './experiment'
 
 // The paper-trading entry-exit assistant (handbook 10 §7): the linked
@@ -51,6 +51,27 @@ export function sleeveOf(accounts: PaperAccount[], market: PaperAccount['market'
 
 const others = (account: PaperAccount, accounts?: PaperAccount[]) => [account, ...(accounts ?? []).filter((a) => a.id !== account.id)]
 
+// The money one strategy's suggestions and checks use (handbook 10 §7.8).
+// With a 資金上限, how much it buys comes from its own capital and the cash
+// left under its budget (within the pool's); without one, from the whole
+// pool. Risk per trade and the 6% open-risk limit stay shares of the pool
+// either way: they are the policy's limits for the whole trading sleeve.
+export interface Money extends Sleeve {
+  // What risk per trade and the open-risk limit are shares of: the pool.
+  riskCapital: number
+  budget?: number
+  // 「帳戶資金」 or 「總資金」, for the explanations.
+  label: string
+}
+
+export function moneyOf(account: PaperAccount, accounts?: PaperAccount[], funds?: PaperFunds): Money {
+  const pool = sleeveOf(others(account, accounts), account.market, funds)
+  const own = accountMoney(account, pool.cash)
+  return own
+    ? { ...pool, capital: own.capital, cash: own.available, riskCapital: pool.capital, budget: own.budget, label: '帳戶資金' }
+    : { ...pool, riskCapital: pool.capital, label: '總資金' }
+}
+
 export const ASSISTANT_KIND_LABELS: Record<AssistantKind, string> = {
   enter: '進場',
   exit: '出場',
@@ -83,22 +104,29 @@ export function stopWidth(strategy: Pick<TradingStrategy, 'template' | 'params'>
 // suggested or required, and each name gets an equal 1/K slot.
 export const ruleHasNoStop = (strategy?: Pick<TradingStrategy, 'template'>) => !!strategy && !!STRATEGY_TEMPLATES[strategy.template].noStop
 
+// How a strategy's own money reads in an explanation, when it has a 資金上限.
+const budgetNote = (budget: number | undefined, capital: number) =>
+  budget === undefined ? [] : [`帳戶資金 ${money(capital)} = 這個策略的資金上限 ${money(budget)} 加上它的損益`]
+
 // Shares for an equal slot of the trading capital (1/K, times the regime
-// multiplier), within the pool's cash and the single-position limit.
-export function slotShares(input: { price: number; equity: number; cash: number; slots: number; policy: InvestmentPolicy; multiplier?: number }): { shares: number; basis: string[] } {
+// multiplier), within the cash and the single-position limit. With a
+// 資金上限, the slot is of the strategy's own money (label 帳戶資金).
+export function slotShares(input: { price: number; equity: number; cash: number; slots: number; policy: InvestmentPolicy; multiplier?: number; label?: string; budget?: number }): { shares: number; basis: string[] } {
   const { price, equity, cash, slots, policy } = input
+  const label = input.label ?? '總資金'
   const multiplier = input.multiplier ?? 1
   const slot = (equity / Math.max(slots, 1)) * multiplier
   const singleShare = Math.min(1, policy.maxSinglePositionPercent / Math.max(policy.satellitePercent, 1))
   const caps = [
-    { label: '可用現金', shares: Math.floor(cash / (price * 1.002)) },
-    { label: `單一部位上限（權益 × ${pct(singleShare)}）`, shares: Math.floor((equity * singleShare) / price) },
+    { label: input.budget === undefined ? '可用現金' : '資金上限內還可用的錢', shares: Math.floor(cash / (price * 1.002)) },
+    { label: `單一部位上限（${label} × ${pct(singleShare)}）`, shares: Math.floor((equity * singleShare) / price) },
   ]
   const sized = Math.floor(slot / price)
   const tightest = caps.reduce((a, b) => (b.shares < a.shares ? b : a))
   const shares = Math.max(0, Math.min(sized, tightest.shares))
   const basis = [
-    `不設停損（附錄 I 驗證的規則沒有停損），每檔等額：總資金 ${money(equity)} ÷ ${slots} 檔${multiplier !== 1 ? ` × 局勢部位倍數 ${multiplier}` : ''} = ${money(slot)}，可買 ${sized.toLocaleString()} 股`,
+    `不設停損（附錄 I 驗證的規則沒有停損），每檔等額：${label} ${money(equity)} ÷ ${slots} 檔${multiplier !== 1 ? ` × 局勢部位倍數 ${multiplier}` : ''} = ${money(slot)}，可買 ${sized.toLocaleString()} 股`,
+    ...budgetNote(input.budget, equity),
   ]
   if (tightest.shares < sized) basis.push(`受「${tightest.label}」限制，取 ${tightest.shares.toLocaleString()} 股`)
   return { shares, basis }
@@ -107,47 +135,58 @@ export function slotShares(input: { price: number; equity: number; cash: number;
 export interface PaperSizeInput {
   price: number
   stop: number
-  // The trading capital (the market's pool and its holdings).
+  // The money position sizes come from: the pool and its holdings, or a
+  // strategy's own money under its 資金上限.
   equity: number
-  // The pool's cash.
+  // What risk per trade and the open-risk limit are shares of: the pool
+  // (equity when absent).
+  riskEquity?: number
+  // The cash that may be spent.
   cash: number
   // Stop risk already open across the accounts.
   openRisk?: number
   policy: InvestmentPolicy
   strategy?: Pick<TradingStrategy, 'riskPerTradePercent'>
   multiplier?: number
+  // 「帳戶資金」 when equity is a strategy's own money.
+  label?: string
+  budget?: number
 }
 
 // The pool is the trading sleeve, so the per-trade risk is a share of its
 // total, no more than what the open-risk limit leaves; then the regime
-// multiplier, then the caps: the pool's cash,
-// the single-position limit (rescaled from the whole portfolio to the
-// sleeve) and an equal slot for each allowed open position.
+// multiplier, then the caps: the cash, the single-position limit
+// (rescaled from the whole portfolio to the sleeve) and an equal slot for
+// each allowed open position. With a 資金上限, the caps are of the
+// strategy's own money; the risk limits stay on the pool.
 export function paperShares(input: PaperSizeInput): { shares: number; basis: string[] } {
   const { price, stop, equity, cash, policy } = input
-  if (!(price > stop) || equity <= 0) return { shares: 0, basis: ['停損須低於價格，無法計算股數'] }
+  const riskEquity = input.riskEquity ?? equity
+  const label = input.label ?? '總資金'
+  if (!(price > stop) || equity <= 0 || riskEquity <= 0) return { shares: 0, basis: ['停損須低於價格，無法計算股數'] }
   const limit = riskLimitOf(input.strategy, policy)
-  const perTrade = (equity * limit.percent) / 100
+  const perTrade = (riskEquity * limit.percent) / 100
   const openRisk = input.openRisk ?? 0
-  const room = Math.max((equity * OPEN_RISK_LIMIT_PERCENT) / 100 - openRisk, 0)
+  const room = Math.max((riskEquity * OPEN_RISK_LIMIT_PERCENT) / 100 - openRisk, 0)
   const budget = Math.min(perTrade, room)
   const byRisk = Math.floor(budget / (price - stop))
   const multiplier = input.multiplier ?? 1
   const sized = Math.floor(byRisk * multiplier)
   const singleShare = Math.min(1, policy.maxSinglePositionPercent / Math.max(policy.satellitePercent, 1))
   const caps = [
-    { label: '可用現金', shares: Math.floor(cash / (price * 1.002)) },
-    { label: `單一部位上限（權益 × ${pct(singleShare)}）`, shares: Math.floor((equity * singleShare) / price) },
-    { label: `同時持有 ${policy.maxOpenPositions} 檔的平均額度`, shares: Math.floor(equity / policy.maxOpenPositions / price) },
+    { label: input.budget === undefined ? '可用現金' : '資金上限內還可用的錢', shares: Math.floor(cash / (price * 1.002)) },
+    { label: `單一部位上限（${label} × ${pct(singleShare)}）`, shares: Math.floor((equity * singleShare) / price) },
+    { label: `同時持有 ${policy.maxOpenPositions} 檔的平均額度（${label} ÷ ${policy.maxOpenPositions}）`, shares: Math.floor(equity / policy.maxOpenPositions / price) },
   ]
   const tightest = caps.reduce((a, b) => (b.shares < a.shares ? b : a))
   const shares = Math.max(0, Math.min(sized, tightest.shares))
   const basis = [
-    `風險預算 = 總資金 ${money(equity)} × ${limit.percent}%（${limit.source}）= ${money(perTrade)}`,
+    `風險預算 = 總資金 ${money(riskEquity)} × ${limit.percent}%（${limit.source}）= ${money(perTrade)}`,
     ...(openRisk > 0 || room < perTrade
-      ? [`未平倉停損風險 ${money(openRisk)}（${((openRisk / equity) * 100).toFixed(1)}%），上限 ${OPEN_RISK_LIMIT_PERCENT}% 還剩 ${money(room)}${room < perTrade ? `，風險預算改為 ${money(budget)}` : ''}`]
+      ? [`未平倉停損風險 ${money(openRisk)}（${((openRisk / riskEquity) * 100).toFixed(1)}%），上限 ${OPEN_RISK_LIMIT_PERCENT}% 還剩 ${money(room)}${room < perTrade ? `，風險預算改為 ${money(budget)}` : ''}`]
       : []),
     `每股風險 = ${price} − 停損 ${stop} = ${round2(price - stop)}，可買 ${byRisk.toLocaleString()} 股`,
+    ...budgetNote(input.budget, equity),
   ]
   if (multiplier !== 1) basis.push(`局勢部位倍數 × ${multiplier} = ${sized.toLocaleString()} 股`)
   if (tightest.shares < sized) basis.push(`受「${tightest.label}」限制，取 ${tightest.shares.toLocaleString()} 股`)
@@ -177,10 +216,11 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
   // target in place of the per-trade rule; judged on the latest close date.
   const sleeveRule = experimentOf(policy, strategy)
   const exp = sleeveRule ? experimentState(sleeveRule, account, statuses[0]?.date ?? '') : null
-  const sleeve = sleeveOf(others(account, accounts), account.market, funds)
-  const equity = sleeve.capital
-  let cash = sleeve.cash
-  let openRisk = sleeve.openRisk
+  // The strategy's own money under its 資金上限, or the whole pool.
+  const m = moneyOf(account, accounts, funds)
+  const equity = m.capital
+  let cash = m.cash
+  let openRisk = m.openRisk
   const out: AssistantItem[] = []
   for (const st of statuses) {
     const p = account.positions.find((x) => x.symbol === st.symbol)
@@ -246,7 +286,7 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
       continue
     }
     if (noStop) {
-      const size = slotShares({ price: st.close, equity, cash, slots, policy, multiplier: regime?.multiplier })
+      const size = slotShares({ price: st.close, equity, cash, slots, policy, multiplier: regime?.multiplier, label: m.label, budget: m.budget })
       cash -= size.shares * st.close
       out.push({ ...base, kind: 'enter', side: 'buy', shares: size.shares, basis: size.basis })
       continue
@@ -256,7 +296,7 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
       continue
     }
     const stopLoss = round2(st.close - k * st.atr)
-    const size = paperShares({ price: st.close, stop: stopLoss, equity, cash, openRisk, policy, strategy, multiplier: regime?.multiplier })
+    const size = paperShares({ price: st.close, stop: stopLoss, equity, riskEquity: m.riskCapital, cash, openRisk, policy, strategy, multiplier: regime?.multiplier, label: m.label, budget: m.budget })
     cash -= size.shares * st.close
     openRisk += size.shares * (st.close - stopLoss)
     const stopNote = protective
@@ -299,45 +339,49 @@ export function orderChecks(input: OrderCheckInput): OrderCheck[] {
   const age = date ? Math.floor((Date.parse(today) - Date.parse(date)) / 86400000) : Infinity
   out.push({ level: 'required', text: age <= STALE_DAYS ? `價格是最近的收盤（${date}）` : `價格太舊（${date || '沒有日期'}），請先更新收盤價`, passed: age <= STALE_DAYS })
   if (side === 'sell') return out
-  const sleeve = sleeveOf(others(account, input.accounts), account.market, input.funds)
+  // The strategy's own money under its 資金上限, or the whole pool; the
+  // risk limits are shares of the pool either way.
+  const m = moneyOf(account, input.accounts, input.funds)
+  const cashCheck = (cost: number): OrderCheck => {
+    const where = m.budget === undefined ? '可用' : `資金上限 ${money(m.budget)} 內還可用`
+    return { level: 'required', text: cost <= m.cash ? `現金足夠（需約 ${money(cost)}，${where} ${money(m.cash)}）` : `現金不足：需約 ${money(cost)}，${where} ${money(m.cash)}`, passed: cost <= m.cash && shares > 0 }
+  }
   // An experiment card: its sleeve's capital and loss cap replace the
   // per-trade and open-risk limits (handbook 10 §7「實驗部位」).
   const sleeveRule = experimentOf(policy, strategy)
   if (sleeveRule) {
     const s = experimentState(sleeveRule, account, today)
     for (const c of experimentChecks(s, { price, shares, stopLoss })) out.push({ level: 'required', ...c })
-    const cost = shares * price * 1.002
-    out.push({ level: 'required', text: cost <= sleeve.cash ? `現金足夠（需約 ${money(cost)}）` : `現金不足：需約 ${money(cost)}，可用 ${money(sleeve.cash)}`, passed: cost <= sleeve.cash && shares > 0 })
+    out.push(cashCheck(shares * price * 1.002))
     return out
   }
   const hasStop = stopLoss !== undefined && stopLoss > 0 && stopLoss < price
   if (ruleHasNoStop(strategy) && !hasStop) {
     // The validated rules have no stop: an equal 1/K slot instead.
     const slots = resolveParams(strategy!.template, strategy!.params).topK ?? 1
-    const share = sleeve.capital > 0 ? (shares * price) / sleeve.capital : Infinity
+    const share = m.capital > 0 ? (shares * price) / m.capital : Infinity
     out.push({ level: 'required', text: '這個策略依驗證的規則不設停損，每月調整時跌出名單才賣出', passed: true })
     out.push({
       level: 'required',
-      text: `部位金額占總資金 ${(share * 100).toFixed(1)}%（每檔額度 1/${slots} = ${(100 / slots).toFixed(1)}%）`,
+      text: `部位金額占${m.label} ${(share * 100).toFixed(1)}%（每檔額度 1/${slots} = ${(100 / slots).toFixed(1)}%）`,
       passed: share <= 1 / slots + 0.005,
     })
   } else out.push({ level: 'required', text: hasStop ? `已設停損 ${stopLoss}` : '買進必須設停損，且低於買進價', passed: hasStop })
   if (hasStop) {
     const limit = riskLimitOf(strategy, policy)
-    const capital = sleeve.capital
+    const capital = m.riskCapital
     const risk = shares * (price - stopLoss!)
     const share = capital > 0 ? (risk / capital) * 100 : Infinity
     const ok = share <= limit.percent + 0.005
     out.push({ level: 'required', text: `停損風險 ${money(risk)}，占總資金 ${share.toFixed(2)}%（上限 ${limit.percent}%，${limit.source}）`, passed: ok })
-    const open = capital > 0 ? ((sleeve.openRisk + risk) / capital) * 100 : Infinity
+    const open = capital > 0 ? ((m.openRisk + risk) / capital) * 100 : Infinity
     out.push({
       level: 'required',
-      text: `下單後全部策略的未平倉停損風險 ${open.toFixed(1)}%（上限 ${OPEN_RISK_LIMIT_PERCENT}%${sleeve.unstopped > 0 ? `；${sleeve.unstopped} 檔沒設停損，未計入` : ''}）`,
+      text: `下單後全部策略的未平倉停損風險 ${open.toFixed(1)}%（上限 ${OPEN_RISK_LIMIT_PERCENT}%${m.unstopped > 0 ? `；${m.unstopped} 檔沒設停損，未計入` : ''}）`,
       passed: open <= OPEN_RISK_LIMIT_PERCENT + 0.005,
     })
   }
-  const cost = shares * price * 1.002
-  out.push({ level: 'required', text: cost <= sleeve.cash ? `現金足夠（需約 ${money(cost)}）` : `現金不足：需約 ${money(cost)}，可用 ${money(sleeve.cash)}`, passed: cost <= sleeve.cash && shares > 0 })
+  out.push(cashCheck(shares * price * 1.002))
   if (strategy) {
     out.push({
       level: 'suggest',

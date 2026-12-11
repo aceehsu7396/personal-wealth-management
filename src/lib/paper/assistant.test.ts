@@ -3,7 +3,7 @@ import type { Bar } from '../market/priceHistory'
 import type { PaperAccount, TradingStrategy } from '../storage/schema'
 import { createDefaultInvestmentPolicy } from '../storage/schema'
 import { symbolStatus } from '../backtest/engine'
-import { adviceAnchor, adviceSummary, symbolAdvice, assistantItems, blocked, executionOf, explainItem, orderChecks, paperScanItems, paperShares, paperTodos, priceLevels, resolveItem, sleeveOf, stopWidth, weeklyReview, withSnapshot } from './assistant'
+import { adviceAnchor, adviceSummary, symbolAdvice, assistantItems, blocked, executionOf, explainItem, moneyOf, orderChecks, paperScanItems, paperShares, paperTodos, priceLevels, resolveItem, sleeveOf, stopWidth, weeklyReview, withSnapshot } from './assistant'
 
 function weekdays(n: number, from = '2024-01-01'): string[] {
   const out: string[] = []
@@ -340,5 +340,53 @@ describe('strategies validated without a stop (附錄 I S3)', () => {
     expect(checks.filter((c) => c.level === 'required').every((c) => c.passed)).toBe(true)
     const tooBig = orderChecks({ side: 'buy', price: 100, shares: 2000, date: '2026-12-31', today: '2026-12-31', account: account(), policy, strategy: lowVol, backtestPassed: true })
     expect(tooBig.some((c) => c.level === 'required' && !c.passed && c.text.includes('1/10'))).toBe(true)
+  })
+})
+
+describe('a strategy with its own 資金上限 (handbook 10 §7.2)', () => {
+  // Three strategies share a 1,000,000 pool; each is a pooled account.
+  const pooled = (id: string, over: Partial<PaperAccount> = {}): PaperAccount => ({ ...account([], 0), id, initialCash: 0, ...over })
+  const funds = { TW: { capital: 1_000_000 } }
+  const lowVol = { ...strategy('low_vol_rotation', { volDays: 250, topK: 10 }), symbols: ['TW:1111'] }
+  const enter = { symbol: 'TW:1111', date: '2026-12-31', close: 100, atr: 2, state: 'enter' as const, reading: '排名第 1 名' }
+
+  it('keeps its own money: the budget plus its profit, and what is left to spend', () => {
+    // Bought 2,000 at 100 (200,000), now worth 105.
+    const held = pooled('b', { budget: 250_000, cash: -200_000, positions: [{ symbol: 'TW:1111', name: '', shares: 2000, avgCost: 100, lastPrice: 105, lastPriceDate: '2026-12-31', openedAt: '2026-12-01' }] })
+    const m = moneyOf(held, [held], funds)
+    expect(m.capital).toBe(260_000)
+    expect(m.cash).toBe(50_000)
+    expect(m.riskCapital).toBe(1_000_000 - 200_000 + 210_000)
+    expect(m.label).toBe('帳戶資金')
+    // Never more than the pool has left.
+    expect(moneyOf(pooled('c', { budget: 250_000 }), [pooled('c', { budget: 250_000 }), pooled('x', { cash: -900_000 })], funds).cash).toBe(100_000)
+  })
+
+  it('sizes an equal slot from its own money, not the whole pool', () => {
+    const b = pooled('b', { budget: 250_000 })
+    const [item] = assistantItems({ strategy: lowVol, account: b, accounts: [b, pooled('c')], funds, statuses: [enter], data: {}, policy })
+    // 250,000 ÷ 10 = 25,000 at 100 → 250 shares (the pool alone would give 1,000).
+    expect(item).toMatchObject({ kind: 'enter', shares: 250 })
+    expect(item.basis.join('')).toContain('帳戶資金')
+    const [whole] = assistantItems({ strategy: lowVol, account: pooled('b'), accounts: [pooled('b'), pooled('c')], funds, statuses: [enter], data: {}, policy })
+    expect(whole.shares).toBe(1000)
+  })
+
+  it('caps a risk-sized entry by its own money, while the risk limits stay on the pool', () => {
+    // 1% of the 1,000,000 pool = 10,000 risk at 5 a share → 2,000 shares,
+    // but an equal slot of a 40,000 budget (÷ 8) is 5,000 → 50 shares.
+    const r = paperShares({ price: 100, stop: 95, equity: 40_000, riskEquity: 1_000_000, cash: 40_000, policy, label: '帳戶資金', budget: 40_000 })
+    expect(r.shares).toBe(Math.floor(40_000 / policy.maxOpenPositions / 100))
+    expect(r.basis[0]).toContain('總資金 1,000,000')
+    expect(r.basis.at(-1)).toContain('帳戶資金')
+  })
+
+  it('checks a manual order against its money left, and its risk against the pool', () => {
+    const c = pooled('c', { budget: 100_000, cash: -70_000, positions: [{ symbol: 'TW:9', name: '', shares: 700, avgCost: 100, lastPrice: 100, lastPriceDate: '2026-12-31', openedAt: '2026-12-01', stopLoss: 95 }] })
+    const base = { side: 'buy' as const, price: 100, date: '2026-12-31', today: '2026-12-31', policy, backtestPassed: false, stopLoss: 95, account: c, accounts: [c], funds }
+    // 400 shares risk 2,000, 0.2% of the pool: fine; 40,000 is more than the 30,000 left.
+    const checks = orderChecks({ ...base, shares: 400 })
+    expect(checks.filter((x) => x.level === 'required' && !x.passed).map((x) => x.text).join('')).toContain('資金上限 100,000 內還可用 30,000')
+    expect(blocked(orderChecks({ ...base, shares: 250 }))).toBe(false)
   })
 })
