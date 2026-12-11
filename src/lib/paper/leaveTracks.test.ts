@@ -31,6 +31,15 @@ describe('leave tracks', () => {
     expect(tracks.map((t) => t.card.template)).toEqual(['ma_cross', 'low_vol_rotation', 'discretionary', 'revenue_drift', 'earnings_drift'])
   })
 
+  it('gives track C one written pullback setup, with no leave dates in it', () => {
+    const c = tracks.find((t) => t.key === 'C')!.card
+    expect(c.entryRules).toMatch(/200 日線/)
+    expect(c.entryRules).toMatch(/20 日線/)
+    expect(c.entryRules).toMatch(/2 倍 ATR/)
+    expect(c.exitRules).toMatch(/2R/)
+    expect(`${c.entryRules}${c.exitRules}`).not.toMatch(/\d+、\d+ 月/)
+  })
+
   it('counts a card already playing a track, with its account', () => {
     const lowVol = card({ id: 'lv', template: 'low_vol_rotation', params: { volDays: 250, topK: 10 }, symbols: ['TW:1101'] })
     const experiment = card({ id: 'ex', experiment: true, symbols: ['TW:00631L'], params: { fast: 1, slow: 200 } })
