@@ -863,6 +863,9 @@ export const PaperOrderSchema = z.object({
   fee: z.number().optional(),
   stopLoss: z.number().optional(),
   planId: z.string().optional(),
+  // A C-track practice buy (附錄 G §3): its target and last holding day,
+  // for the reminders to place the target's sell and the time exit.
+  practice: z.object({ target: z.number(), until: z.string(), answers: z.array(z.string()).default([]) }).optional(),
   reason: z.string().default(''),
   emotion: z.number().int().min(1).max(5).optional(),
   // Realized profit of a sell, and in R (risk at entry), when known.

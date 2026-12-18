@@ -38,6 +38,7 @@ export interface NewOrder {
   reason: string
   emotion?: number
   fillAt?: 'open'
+  practice?: { target: number; until: string; answers: string[] }
 }
 
 export class PaperOrderError extends Error {

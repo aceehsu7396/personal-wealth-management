@@ -9,6 +9,7 @@ import { ENTRY_METHOD_LABELS, METHOD_OF, scanItem, trailingStop, type ScanItem }
 import { formatSymbol } from '../backtest/templates'
 import { cadenceOf, lastDecisionDate, WEEKDAY_LABELS } from '../backtest/weekly'
 import { accountMoney, poolOf } from './fund'
+import { practiceReminders } from './practiceTicket'
 import { experimentChecks, experimentEntry, experimentOf, experimentOver, experimentState } from './experiment'
 
 // The paper-trading entry-exit assistant (handbook 10 §7): the linked
@@ -497,6 +498,8 @@ export function paperScanItems(accounts: PaperAccount[], strategies: TradingStra
       const list = orders.map((x) => `${ASSISTANT_KIND_LABELS[x.kind]} ${formatSymbol(x.symbol)}`).join('、')
       out.push(scanItem('entry_signal', `${tag}：${orders.length} 筆建議待處理（${list}）`, `${basis}（${snap!.date} 收盤）`, to))
     }
+    // C 練習單 positions (附錄 G §3): the target's sell, the time exit.
+    for (const r of practiceReminders(a, today)) out.push(scanItem('entry_signal', `${tag}：${r.text}`, '附錄 G §3：C 的出場規則', to))
     const priced = a.positions.map((p) => p.lastPriceDate).sort()[0]
     if (priced && daysBetween(priced, today) > 3) {
       out.push(scanItem('housekeeping', `${tag}：持倉價格停在 ${priced}，收盤後更新收盤價`, '更新收盤價才會觸發停損與限價單', to))

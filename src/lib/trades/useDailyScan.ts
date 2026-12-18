@@ -17,6 +17,7 @@ import { useEntrySignals } from './useEntrySignals'
 import { nextBatch } from './batches'
 import { ENTRY_SIGNAL_LABELS, ENTRY_SIGNAL_METHOD } from './entrySignals'
 import { paperScanItems } from '../paper/assistant'
+import { PRACTICE_CARD } from '../paper/leaveTracks'
 
 // Research cards should be refreshed after every quarterly report.
 const THESIS_STALE_MONTHS = 4
@@ -118,12 +119,20 @@ export function useDailyScan(): { items: ScanItem[]; loading: boolean } {
   }
 
   // Entry conditions on watched symbols: a nudge to draft a plan.
+  const practiceCard = strategies.find((s) => s.name === PRACTICE_CARD.name && s.status !== 'retired')
+  const practice = !!practiceCard && paperAccounts.some((a) => a.strategyId === practiceCard.id)
   for (const w of entry.items) {
     for (const sig of w.signals) {
       const method = ENTRY_SIGNAL_METHOD[sig.kind]
       const q = `method=${method}`
       const to = w.thesisId ? `/portfolio/plans?thesis=${encodeURIComponent(w.thesisId)}&${q}` : w.strategyId ? `/portfolio/plans?strategy=${encodeURIComponent(w.strategyId)}&${q}` : `/portfolio/plans?ticker=${encodeURIComponent(w.ticker)}&market=${w.market}&${q}`
       const blocked = regime.ctx && !allows(regime.ctx, method) ? `；目前局勢「${regime.ctx.label}」不允許${ENTRY_METHOD_LABELS[method]}進場` : ''
+      // A 拉回 on a listed stock is the C track's setup (附錄 G §3): its
+      // practice ticket; real trades still start from a plan.
+      if (practice && sig.kind === 'pullback' && w.market === 'TW') {
+        items.push(scanItem('entry_signal', `${w.ticker} ${w.name}：${ENTRY_SIGNAL_LABELS[sig.kind]}（${sig.detail}）：打開 C 練習單`, `進場條件監控（${sig.date}）；實單請另建計畫單${blocked}`, `/sim/paper?practice=${encodeURIComponent(w.ticker)}`))
+        continue
+      }
       items.push(scanItem('entry_signal', `${w.ticker} ${w.name}：${ENTRY_SIGNAL_LABELS[sig.kind]}（${sig.detail}）：建立計畫單`, `進場條件監控（${sig.date}）${blocked}`, to))
     }
   }

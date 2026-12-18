@@ -34,6 +34,7 @@ import { Field, inputClass } from '../components/forms/FormField'
 import { PageHeader, primaryButton, secondaryButton } from '../components/ui'
 import type { AssistantItem, PaperAccount, PaperFunds, PaperOrder } from '../lib/storage/schema'
 import { needsFund, paperAccountDraft } from '../lib/paper/join'
+import { PracticeReminders, PracticeTicketCard, usePracticeAccount } from '../components/paper/PracticeTicket'
 
 const cardClass =
   'mt-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-gray-700 dark:bg-gray-800'
@@ -220,7 +221,11 @@ export function PaperPage() {
   const setPaperRoutineRanAt = useAppStore((s) => s.setPaperRoutineRanAt)
 
   const presetStrategy = search.get('strategy') ?? ''
-  const preset = accounts.find((a) => a.id === search.get('account')) ?? accounts.find((a) => a.strategyId === presetStrategy)
+  // C 練習單 (附錄 G §3): ?practice=2330 opens it on the C account.
+  const practiceAccount = usePracticeAccount()
+  const [practiceCode, setPracticeCode] = useState(search.get('practice')?.replace(/^TW:/i, '') ?? '')
+  const preset =
+    accounts.find((a) => a.id === search.get('account')) ?? accounts.find((a) => a.strategyId === presetStrategy) ?? (practiceCode ? practiceAccount : undefined)
   const [selectedId, setSelectedId] = useState<string | null>(preset?.id ?? accounts[0]?.id ?? null)
   const [creating, setCreating] = useState(search.get('leave') !== '1' && (accounts.length === 0 || (presetStrategy !== '' && !preset)))
   const [busy, setBusy] = useState<string | null>(null)
@@ -234,7 +239,7 @@ export function PaperPage() {
   const [pendingDelete, setPendingDelete] = useState(false)
   // 總覽 (the cash pool and every holding): the default, unless the link
   // names a strategy or a card.
-  const [overview, setOverview] = useState(accounts.length >= 1 && !search.get('account') && presetStrategy === '')
+  const [overview, setOverview] = useState(accounts.length >= 1 && !search.get('account') && presetStrategy === '' && !(practiceCode && practiceAccount))
   // 休假四軌: the leave plan's cards and accounts, made in one go.
   const [leave, setLeave] = useState(search.get('leave') === '1')
 
@@ -531,6 +536,11 @@ export function PaperPage() {
         </button>
       </div>
 
+      {practiceCode && (
+        <div className="mt-8">
+          <PracticeTicketCard code={practiceCode} onClose={() => setPracticeCode('')} />
+        </div>
+      )}
       {leave && (
         <div className="mt-8">
           <LeaveTracksSetup
@@ -740,6 +750,11 @@ export function PaperPage() {
               </div>
             )}
 
+            {account.id === practiceAccount?.id && (
+              <div className="mt-6">
+                <PracticeReminders account={account} />
+              </div>
+            )}
             <h3 className="mt-6 text-sm font-semibold text-gray-900 dark:text-gray-100">下單</h3>
             <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Field label={account.market === 'US' ? '代號（美股）' : '代號'}>

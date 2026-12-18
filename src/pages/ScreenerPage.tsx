@@ -248,6 +248,11 @@ export function ScreenerPage() {
                   {ENTRY_SIGNAL_LABELS[sg.kind]}
                 </span>
               ))}
+              {sigs.some((sg) => sg.kind === 'pullback') && w.symbol.replace(/^TW:/, '') !== w.symbol && (
+                <Link to={`/sim/paper?practice=${w.symbol.replace(/^TW:/, '')}`} className="text-xs font-medium text-indigo-700 hover:underline dark:text-indigo-400">
+                  練習這筆（C）
+                </Link>
+              )}
             </span>
           ) : (
             entry.loading && <span className={muted}>進場條件讀取中</span>
