@@ -600,6 +600,30 @@ export function PaperPage() {
 
       {showAccount && account && stats && (
         <>
+          {/* The day's suggestions first: seen as soon as the account is picked. */}
+          {canSignal && strategy && (
+            <div className="mt-6 rounded-md bg-white dark:bg-gray-800 [&>div]:mt-0">
+              <PaperAssistant
+                account={account}
+                accounts={accounts}
+                funds={funds}
+                strategy={strategy}
+                backtestPassed={backtestPassed}
+                regime={regime}
+                policy={policy}
+                today={today}
+                busy={busy !== null}
+                onOrder={(item, shares, stop) => void followItem(item, shares, stop)}
+                onRaise={(item) => item.raiseTo !== undefined && save(resolveItem(setStopLoss(current(), item.symbol, item.raiseTo), item.symbol, item.kind, 'followed'))}
+                onSkip={(item, note) => save(resolveItem(current(), item.symbol, item.kind, 'skipped', note))}
+              />
+            </div>
+          )}
+          {account.id === practiceAccount?.id && (
+            <div className="mt-6">
+              <PracticeReminders account={account} />
+            </div>
+          )}
           <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <StatCard label="策略損益" value={`${stats.pnl >= 0 ? '+' : '−'}${money(Math.abs(stats.pnl))}`} hint={`已實現 ${stats.realized >= 0 ? '+' : '−'}${money(Math.abs(stats.realized))}・未實現 ${stats.unrealized >= 0 ? '+' : '−'}${money(Math.abs(stats.unrealized))}${account.market === 'US' ? '（美元）' : ''}`} />
             <StatCard
@@ -665,22 +689,6 @@ export function PaperPage() {
               advice={{ open: openIn('closes'), toggle: toggleSymbol('closes'), render: symbolAdviceFor(account, funds) }}
             />
 
-            {canSignal && strategy && (
-              <PaperAssistant
-                account={account}
-                accounts={accounts}
-                funds={funds}
-                strategy={strategy}
-                backtestPassed={backtestPassed}
-                regime={regime}
-                policy={policy}
-                today={today}
-                busy={busy !== null}
-                onOrder={(item, shares, stop) => void followItem(item, shares, stop)}
-                onRaise={(item) => item.raiseTo !== undefined && save(resolveItem(setStopLoss(current(), item.symbol, item.raiseTo), item.symbol, item.kind, 'followed'))}
-                onSkip={(item, note) => save(resolveItem(current(), item.symbol, item.kind, 'skipped', note))}
-              />
-            )}
 
             <h3 className="mt-6 text-sm font-semibold text-gray-900 dark:text-gray-100">持倉</h3>
             {account.positions.length === 0 ? (
@@ -750,11 +758,6 @@ export function PaperPage() {
               </div>
             )}
 
-            {account.id === practiceAccount?.id && (
-              <div className="mt-6">
-                <PracticeReminders account={account} />
-              </div>
-            )}
             <h3 className="mt-6 text-sm font-semibold text-gray-900 dark:text-gray-100">下單</h3>
             <div className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-4">
               <Field label={account.market === 'US' ? '代號（美股）' : '代號'}>
