@@ -34,12 +34,14 @@ export function AutoPaperRoutine() {
 
   const [online, setOnline] = useState(() => navigator.onLine)
 
-  // Check every few minutes, and at once when the computer wakes: the tab
-  // comes back to the front, the window gets focus, or the network returns.
+  // Check every few minutes, also in a background tab (a page left open
+  // runs at 14:30 without being looked at), and at once when the computer
+  // wakes: the tab comes back to the front, the window gets focus, or the
+  // network returns.
   useEffect(() => {
     const check = () => {
       setOnline(navigator.onLine)
-      if (document.visibilityState === 'visible') setNow(new Date())
+      setNow(new Date())
     }
     const id = window.setInterval(check, CHECK_EVERY_MS)
     document.addEventListener('visibilitychange', check)
@@ -74,9 +76,9 @@ function Runner({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (started.current || regimeLoading) return
     started.current = true
-    run()
+    withOtherTabs(run)
       .then((ran) => {
-        // A button got there first: nothing to show.
+        // A button, or another tab, got there first: nothing to show.
         if (!ran) onClose()
       })
       .catch((e) => setError(describeAiError(e)))
@@ -107,6 +109,20 @@ function Runner({ onClose }: { onClose: () => void }) {
       )}
     </div>
   )
+}
+
+// Several tabs of the site (one left open, one opened by the 14:35
+// schedule) must not run the day twice: one tab at a time holds the lock,
+// and each first reloads the data another tab may have saved, then checks
+// again whether the close is still due.
+async function withOtherTabs(run: () => Promise<boolean>): Promise<boolean> {
+  const fresh = async () => {
+    await useAppStore.persist.rehydrate()
+    const s = useAppStore.getState()
+    return s.paperAccounts.length > 0 && routineDue(new Date(), s.paperRoutineRanAt, s.paperRoutineCloseDate) ? run() : false
+  }
+  if (!navigator.locks) return fresh()
+  return navigator.locks.request('pfm:paper-routine', { ifAvailable: true }, (lock) => (lock ? fresh() : false))
 }
 
 // The run got an older close than the day's: FinMind not out yet (it tries
