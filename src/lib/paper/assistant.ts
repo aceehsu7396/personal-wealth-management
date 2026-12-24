@@ -562,6 +562,15 @@ export interface ItemExplanation {
 
 const signedMoney = (v: number) => `${v >= 0 ? '+' : '−'}${money(Math.abs(v))}`
 
+// Why an entry came out at 0 shares: the earlier entries of the same
+// run used up the money (or the open-risk room) under the limits.
+function noRoomReason(basis: string[] = []): string {
+  const cap = basis.find((b) => b.startsWith('受「'))?.match(/受「(.+)」限制/)?.[1]
+  if (cap) return `同一次建議裡排在前面的標的已經用完「${cap}」。`
+  if (basis.some((b) => b.includes('還剩 0'))) return `未平倉停損風險已達上限 ${OPEN_RISK_LIMIT_PERCENT}%。`
+  return '這筆的金額低於 1 股的價格。'
+}
+
 // One suggestion in plain words (docs/ui-guidelines.md §3): the action,
 // its money and risk, and the next step.
 export function explainItem(item: AssistantItem, account: PaperAccount, accounts?: PaperAccount[], funds?: PaperFunds): ItemExplanation {
@@ -573,7 +582,8 @@ export function explainItem(item: AssistantItem, account: PaperAccount, accounts
   const position = p ? [{ label: '目前損益', value: `${signedMoney(pnl)}（${pct((item.close - p.avgCost) / p.avgCost)}）` }] : []
   switch (item.kind) {
     case 'enter': {
-      if (!item.shares || item.stopLoss === undefined) return { action: `${sym} 觸發進場，但無法計算股數`, numbers: [], todo: 'ATR 資料不足：等資料足夠再產生建議，或按「略過」。' }
+      if (item.stopLoss === undefined) return { action: `${sym} 觸發進場，但無法計算股數`, numbers: [], todo: 'ATR 資料不足：等資料足夠再產生建議，或按「略過」。' }
+      if (!item.shares) return { action: `${sym} 觸發進場，但錢已分完，買不到 1 股`, numbers: [], todo: `${noRoomReason(item.basis)}按「略過」，理由寫「資金已分完」。` }
       const cost = item.shares * item.close
       const risk = item.shares * (item.close - item.stopLoss)
       return {

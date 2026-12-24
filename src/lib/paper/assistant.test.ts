@@ -211,6 +211,13 @@ describe('explainItem and adviceSummary', () => {
     expect(r.numbers[1]).toEqual({ label: '停損時鎖住獲利', value: '800 元' })
   })
 
+  it('says an entry with 0 shares ran out of money, not data', () => {
+    const e = explainItem(it0('enter', { shares: 0, stopLoss: 110, basis: ['受「同時持有 8 檔的平均額度（帳戶資金 ÷ 8）」限制，取 0 股'] }), account())
+    expect(e.action).toContain('錢已分完')
+    expect(e.todo).toContain('同時持有 8 檔的平均額度')
+    expect(explainItem(it0('enter', {}), account()).todo).toContain('ATR')
+  })
+
   it('sums up the day', () => {
     expect(adviceSummary([it0('hold'), it0('wait')]).headline).toBe('今天沒有要下單或調整的事')
     const s = adviceSummary([it0('enter'), it0('raise_stop'), { ...it0('enter'), outcome: 'followed' as const }, it0('wait')])
