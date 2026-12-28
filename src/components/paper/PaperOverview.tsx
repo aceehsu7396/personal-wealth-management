@@ -93,6 +93,46 @@ function CapitalEditor({ t }: { t: MarketTotal }) {
   )
 }
 
+// 最多持有檔數 (the D tracks, 附錄 G §3): the free places go to the
+// strongest entry signals, each an equal share of the money. Saved on the
+// account; clearing it goes back to no limit.
+function MaxPositionsEditor({ id, name }: { id: string; name: string }) {
+  const max = useAppStore((s) => s.paperAccounts.find((a) => a.id === id)?.maxPositions)
+  const replacePaperAccount = useAppStore((s) => s.replacePaperAccount)
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(max ? String(max) : '')
+  const next = Math.floor(Number(value))
+  const save = (maxPositions: number | undefined) => {
+    const account = useAppStore.getState().paperAccounts.find((a) => a.id === id)
+    if (!account) return
+    const { maxPositions: _old, ...rest } = account
+    replacePaperAccount(maxPositions === undefined ? rest : { ...rest, maxPositions })
+    setEditing(false)
+  }
+  if (!editing)
+    return (
+      <span className="mt-1 block text-xs text-gray-500 dark:text-gray-400">
+        {max ? `最多持有 ${max} 檔` : '持有檔數不限'}
+        <button type="button" className={`ml-1 ${linkClass}`} onClick={() => setEditing(true)} aria-label={`${max ? '修改' : '設定'}${name}的最多持有檔數`}>
+          {max ? '修改' : '設定'}
+        </button>
+      </span>
+    )
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+      <input type="number" min="1" step="1" className={`${inputClass} w-16`} value={value} placeholder="3" onChange={(e) => setValue(e.target.value)} aria-label={`${name}的最多持有檔數`} />
+      <button type="button" disabled={!(next >= 1)} className="rounded-md bg-indigo-600 px-2 py-0.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-50" onClick={() => save(next)}>
+        儲存
+      </button>
+      {max !== undefined && (
+        <button type="button" className="text-gray-600 hover:underline dark:text-gray-400" onClick={() => save(undefined)}>
+          清除
+        </button>
+      )}
+    </span>
+  )
+}
+
 // A strategy's 資金上限 (handbook 10 §7.2): with one, its suggested shares
 // and order checks use its own money instead of the whole pool. Saved on
 // the account; clearing it goes back to the pool.
@@ -252,7 +292,12 @@ export function PaperOverview({
       ),
       sortValue: (r) => r.name,
     },
-    { key: 'budget', label: '資金上限', render: (r) => <BudgetEditor key={`${r.id}${r.budget ?? ''}`} row={r} total={o.totals.find((t) => t.market === r.market)} />, sortValue: (r) => r.budget ?? 0 },
+    { key: 'budget', label: '資金上限', render: (r) => (
+        <>
+          <BudgetEditor key={`${r.id}${r.budget ?? ''}`} row={r} total={o.totals.find((t) => t.market === r.market)} />
+          <MaxPositionsEditor id={r.id} name={r.name} />
+        </>
+      ), sortValue: (r) => r.budget ?? 0 },
     { key: 'positions', label: '持股', numeric: true, render: (r) => (r.positions > 0 ? `${r.positions} 檔・${money(r.holdings)}` : '—'), sortValue: (r) => r.holdings },
     { key: 'realized', label: '已實現', numeric: true, render: (r) => <span className={upDown(r.realized)}>{signed(r.realized)}</span>, sortValue: (r) => r.realized },
     { key: 'unrealized', label: '未實現', numeric: true, render: (r) => <span className={upDown(r.unrealized)}>{signed(r.unrealized)}</span>, sortValue: (r) => r.unrealized },

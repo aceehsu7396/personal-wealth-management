@@ -152,6 +152,8 @@ describe('revenue_drift', () => {
     const [st] = symbolStatus('revenue_drift', { surprisePct: 10 }, { 'TW:2330': b }, {}, undefined, { today: b.at(-1)!.date }, { 'TW:2330': { revenue } })
     expect(st.reading).toContain('依 2024-04 月營收')
     expect(st.state).toBe('enter')
+    // The surprise, for ranking entries when an account holds only a few.
+    expect(st.score).toBeGreaterThanOrEqual(10)
   })
 })
 

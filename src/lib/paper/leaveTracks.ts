@@ -49,6 +49,10 @@ export const PRACTICE_CARD: NewCard = {
 // §3): half to B, the only validated strategy; a fifth each to A and C
 // (C's risk is set per trade, so its money only has to hold a few
 // positions); a tenth to D, split between its two accounts.
+// The D tracks hold only their strongest few signals (附錄 G §3), so
+// there are a few orders a month instead of twenty odd-lot ones.
+export const TRACK_MAX_POSITIONS: Partial<Record<TrackKey, number>> = { D1: 3, D2: 3 }
+
 export const TRACK_SHARES: Record<TrackKey, number> = { A: 0.2, B: 0.5, C: 0.2, D1: 0.05, D2: 0.05 }
 
 export const defaultBudgets = (pool: number): Record<TrackKey, number> =>

@@ -912,6 +912,9 @@ export const PaperAccountSchema = z.object({
   // money (this plus its profit) instead of the whole pool; absent, it
   // sizes on the pool as before.
   budget: z.number().positive().optional(),
+  // At most this many positions at once (the D tracks): entries ranked by
+  // signal strength take the free places, each an equal share of the money.
+  maxPositions: z.number().int().positive().optional(),
   createdAt: z.string(),
 })
 export type PaperAccount = z.infer<typeof PaperAccountSchema>

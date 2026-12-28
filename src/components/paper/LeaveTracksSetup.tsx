@@ -4,7 +4,7 @@ import { Field, inputClass } from '../forms/FormField'
 import { Badge, Card, DataTable, primaryButton, type Column } from '../ui'
 import { needsFund } from '../../lib/paper/join'
 import { poolOf } from '../../lib/paper/fund'
-import { defaultBudgets, leaveTracks, trackStates, type TrackKey, type TrackState } from '../../lib/paper/leaveTracks'
+import { TRACK_MAX_POSITIONS, defaultBudgets, leaveTracks, trackStates, type TrackKey, type TrackState } from '../../lib/paper/leaveTracks'
 import { useAppStore } from '../../lib/storage/appStore'
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/
@@ -92,11 +92,13 @@ export function LeaveTracksSetup({ onDone }: { onDone: () => void }) {
         id = addTradingStrategy(t.card)
         cards++
       }
-      if (!t.account && joinPaper(id)) made++
+      const fresh = !t.account && joinPaper(id)
+      if (fresh) made++
       const account = useAppStore.getState().paperAccounts.find((a) => a.strategyId === id)
-      if (account && account.budget !== budgetOf(t)) {
-        replacePaperAccount({ ...account, budget: budgetOf(t) })
-        budgets++
+      const maxPositions = fresh ? TRACK_MAX_POSITIONS[t.key] : undefined
+      if (account && (account.budget !== budgetOf(t) || maxPositions)) {
+        replacePaperAccount({ ...account, budget: budgetOf(t), ...(maxPositions ? { maxPositions } : {}) })
+        if (account.budget !== budgetOf(t)) budgets++
       }
     }
     setTried(false)

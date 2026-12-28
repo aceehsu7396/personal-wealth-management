@@ -207,6 +207,31 @@ export interface AssistantInput {
   funds?: PaperFunds
 }
 
+// With 最多持有檔數 (the D tracks), the entries that do not get a place:
+// the free places (the limit less what is held and not exiting) go to the
+// strongest signals; one an equal share cannot buy 1 share of is passed
+// over. Each left-out entry maps to why; undefined when there is no limit.
+export function placesFor(account: Pick<PaperAccount, 'maxPositions' | 'positions'>, statuses: SymbolStatus[], equity: number, template?: string): Map<string, string> | undefined {
+  const max = account.maxPositions
+  if (!max) return undefined
+  const state = new Map(statuses.map((st) => [st.symbol, st.state]))
+  const kept = account.positions.filter((p) => state.get(p.symbol) !== 'exit').length
+  let free = Math.max(0, max - kept)
+  const slot = equity / max
+  const unit = template === 'earnings_drift' ? '個標準差' : '個百分點'
+  const ranked = statuses
+    .filter((st) => st.state === 'enter' && !account.positions.some((p) => p.symbol === st.symbol))
+    .sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity))
+  const out = new Map<string, string>()
+  ranked.forEach((st, i) => {
+    const strength = st.score === undefined ? '' : `（驚喜 ${st.score.toFixed(1)} ${unit}）`
+    if (slot < st.close * 1.002) out.set(st.symbol, `每檔約 ${money(slot)}，買不到 1 股（收盤 ${st.close}），換下一名`)
+    else if (free > 0) free--
+    else out.set(st.symbol, `進場訊號排第 ${i + 1} 名${strength}，名額已滿：最多持有 ${max} 檔，已持有 ${kept} 檔`)
+  })
+  return out
+}
+
 // One suggestion per symbol, the most urgent kind first: an exit signal,
 // a broken stop, a stop to raise (or set), a stop close by, then hold.
 export function assistantItems({ strategy, account, statuses, data, policy, regime, accounts, funds }: AssistantInput): AssistantItem[] {
@@ -222,6 +247,8 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
   const equity = m.capital
   let cash = m.cash
   let openRisk = m.openRisk
+  const places = placesFor(account, statuses, equity, strategy.template)
+  const sizePolicy = account.maxPositions ? { ...policy, maxOpenPositions: account.maxPositions } : policy
   const out: AssistantItem[] = []
   for (const st of statuses) {
     const p = account.positions.find((x) => x.symbol === st.symbol)
@@ -276,6 +303,11 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
       out.push({ ...base, kind: st.state === 'exit' || st.state === 'hold' ? 'wait' : st.state })
       continue
     }
+    const left = places?.get(st.symbol)
+    if (left) {
+      out.push({ ...base, kind: 'wait', basis: [left] })
+      continue
+    }
     if (exp) {
       if (exp.status !== 'active') {
         out.push({ ...base, kind: 'wait', basis: [exp.reason] })
@@ -287,7 +319,7 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
       continue
     }
     if (noStop) {
-      const size = slotShares({ price: st.close, equity, cash, slots, policy, multiplier: regime?.multiplier, label: m.label, budget: m.budget })
+      const size = slotShares({ price: st.close, equity, cash, slots: account.maxPositions ?? slots, policy, multiplier: regime?.multiplier, label: m.label, budget: m.budget })
       cash -= size.shares * st.close
       out.push({ ...base, kind: 'enter', side: 'buy', shares: size.shares, basis: size.basis })
       continue
@@ -297,7 +329,7 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
       continue
     }
     const stopLoss = round2(st.close - k * st.atr)
-    const size = paperShares({ price: st.close, stop: stopLoss, equity, riskEquity: m.riskCapital, cash, openRisk, policy, strategy, multiplier: regime?.multiplier, label: m.label, budget: m.budget })
+    const size = paperShares({ price: st.close, stop: stopLoss, equity, riskEquity: m.riskCapital, cash, openRisk, policy: sizePolicy, strategy, multiplier: regime?.multiplier, label: m.label, budget: m.budget })
     cash -= size.shares * st.close
     openRisk += size.shares * (st.close - stopLoss)
     const stopNote = protective

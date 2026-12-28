@@ -631,7 +631,7 @@ export function PaperPage() {
               value={money(stats.holdings)}
               hint={
                 own
-                  ? `資金上限 ${money(own.budget)}・還可用 ${money(own.available)}（在總覽修改）`
+                  ? `資金上限 ${money(own.budget)}・還可用 ${money(own.available)}${account.maxPositions ? `・最多 ${account.maxPositions} 檔，每檔約 ${money(own.budget / account.maxPositions)}` : ''}（在總覽修改）`
                   : pool && pool.equity > 0
                     ? `占總資金 ${pct(stats.holdings / pool.equity)}・現金池可用 ${money(pool.available)}`
                     : undefined

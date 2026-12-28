@@ -1126,6 +1126,9 @@ export interface SymbolStatus {
   decidesOn?: string
   // The close the next decision needs to enter or exit (handbook 10 §7).
   levels?: PriceLevels
+  // How strong the signal is, for ranking entries when an account holds
+  // only a few (the surprise templates: percentage points, or SD).
+  score?: number
 }
 
 // A price condition on the next close that decides: the next trading day,
@@ -1447,7 +1450,7 @@ export function symbolStatus(
       if (Number.isNaN(sp)) return at('no_data', '月營收資料不足（至少要 27 個月的營收）')
       const month = `${Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, '0')}`
       const reading = `依 ${month} 月營收：近 3 個月年增 ${y.toFixed(1)}%，比之前 12 個月平均${sp >= 0 ? '高' : '低'} ${Math.abs(sp).toFixed(1)} 個百分點（門檻 ${params.surprisePct}）`
-      if (enter) return at('enter', `${reading}，進場`)
+      if (enter) return { ...at('enter', `${reading}，進場`), score: sp }
       if (exit) return at('exit', `${reading}，出場`)
       return at(h ? 'hold' : 'wait', `${reading}${h ? '，續抱到下次月營收' : '，等下次月營收'}`)
     }
@@ -1456,7 +1459,7 @@ export function symbolStatus(
       if (Number.isNaN(sue)) return at('no_data', '季報資料不足（至少要 13 季的 EPS）')
       const quarter = `${Math.floor(q / 4)} 年第 ${(q % 4) + 1} 季`
       const reading = `依 ${quarter}：EPS ${e.toFixed(2)}，盈餘驚喜 ${sue.toFixed(1)} 個標準差（門檻 ${params.sueMin}）`
-      if (enter) return at('enter', `${reading}，進場`)
+      if (enter) return { ...at('enter', `${reading}，進場`), score: sue }
       if (exit) return at('exit', `${reading}，出場`)
       return at(h ? 'hold' : 'wait', `${reading}${h ? '，續抱到下一季財報' : '，等下一季財報'}`)
     }

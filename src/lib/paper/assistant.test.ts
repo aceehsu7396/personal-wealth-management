@@ -3,7 +3,7 @@ import type { Bar } from '../market/priceHistory'
 import type { PaperAccount, TradingStrategy } from '../storage/schema'
 import { createDefaultInvestmentPolicy } from '../storage/schema'
 import { symbolStatus } from '../backtest/engine'
-import { adviceAnchor, adviceSummary, symbolAdvice, assistantItems, blocked, executionOf, explainItem, moneyOf, orderChecks, paperScanItems, paperShares, paperTodos, priceLevels, resolveItem, sleeveOf, stopWidth, weeklyReview, withSnapshot } from './assistant'
+import { placesFor, adviceAnchor, adviceSummary, symbolAdvice, assistantItems, blocked, executionOf, explainItem, moneyOf, orderChecks, paperScanItems, paperShares, paperTodos, priceLevels, resolveItem, sleeveOf, stopWidth, weeklyReview, withSnapshot } from './assistant'
 
 function weekdays(n: number, from = '2024-01-01'): string[] {
   const out: string[] = []
@@ -194,6 +194,39 @@ describe('weeklyReview', () => {
     expect(lines).toContain('成交 3 筆：依助手 1、停損觸發 1、手動 1')
     expect(lines).toContain('手動賣出 1：想先獲利')
     expect(lines.at(-1)).toBe('已實現 2 筆，平均 0.25R')
+  })
+})
+
+describe('最多持有檔數', () => {
+  const drift = strategy('revenue_drift', { surprisePct: 10, atrStop: 0 })
+  const st = (n: number, score: number, close = 100) => ({ symbol: `TW:${n}`, state: 'enter' as const, date: '2026-12-21', close, atr: 2, reading: '', score })
+  const held = { symbol: 'TW:99', name: '', shares: 100, avgCost: 100, lastPrice: 100, lastPriceDate: '2026-12-21', stopLoss: 90, openedAt: '2026-12-01' }
+  const heldSt = { symbol: 'TW:99', state: 'hold' as const, date: '2026-12-21', close: 100, atr: 2, reading: '' }
+
+  it('gives the free places to the strongest signals, equal shares', () => {
+    const statuses = [heldSt, ...Array.from({ length: 21 }, (_, i) => st(i + 1, 10 + i))]
+    const acct = { ...account([held], -10_000), initialCash: 0, budget: 40_000, maxPositions: 3 }
+    const items = assistantItems({ strategy: drift, account: acct, statuses, data: {}, policy, accounts: [acct], funds: { TW: { capital: 800_000 } } as never })
+    const enters = items.filter((i) => i.kind === 'enter')
+    // TW:99 holds one place; the two highest surprises (TW:21, TW:20) get the rest.
+    expect(enters.map((i) => i.symbol)).toEqual(['TW:20', 'TW:21'])
+    // Each about 40,000 ÷ 3 ≈ 13,333 → at most 133 shares at 100.
+    for (const e of enters) expect(e.shares! * 100).toBeLessThanOrEqual(13_334)
+    expect(enters[0].shares).toBeGreaterThan(0)
+    const waiting = items.find((i) => i.symbol === 'TW:19')!
+    expect(waiting.kind).toBe('wait')
+    expect(waiting.basis[0]).toContain('排第 3 名')
+    expect(waiting.basis[0]).toContain('最多持有 3 檔')
+  })
+
+  it('passes over a stock one share of which the equal share cannot buy', () => {
+    const left = placesFor({ maxPositions: 3, positions: [] }, [st(1, 50, 20_000), st(2, 40), st(3, 30), st(4, 20), st(5, 10)], 40_000)!
+    expect(left.get('TW:1')).toContain('買不到 1 股')
+    expect([...left.keys()].sort()).toEqual(['TW:1', 'TW:5'])
+  })
+
+  it('changes nothing without a limit', () => {
+    expect(placesFor({ positions: [] }, [st(1, 10)], 40_000)).toBeUndefined()
   })
 })
 
