@@ -774,3 +774,13 @@ export const useAppStore = create<AppStore>()(
     },
   ),
 )
+
+// Several tabs of the site share one saved copy. Without this, a tab left
+// open (or opened by the 14:35 schedule) keeps its older data, and its next
+// save overwrites what another tab saved in between: an order placed in
+// one tab would vanish. When another tab saves, load what it saved.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key === STORAGE_KEY && e.newValue !== null) void useAppStore.persist.rehydrate()
+  })
+}
