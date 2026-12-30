@@ -211,8 +211,16 @@ export interface AssistantInput {
 // the free places (the limit less what is held and not exiting) go to the
 // strongest signals; one an equal share cannot buy 1 share of is passed
 // over. Each left-out entry maps to why; undefined when there is no limit.
+// The surprise cards can trigger dozens of stocks at once; holding them all
+// means twenty-odd tiny odd-lot orders. Without a setting of its own, such
+// an account holds its 3 strongest (附錄 G §3).
+export const SURPRISE_DEFAULT_MAX = 3
+const SURPRISE_TEMPLATES = new Set<string>(['revenue_drift', 'earnings_drift', 'dual_surprise'])
+export const maxPositionsOf = (account: Pick<PaperAccount, 'maxPositions'>, template?: string): number | undefined =>
+  account.maxPositions ?? (template && SURPRISE_TEMPLATES.has(template) ? SURPRISE_DEFAULT_MAX : undefined)
+
 export function placesFor(account: Pick<PaperAccount, 'maxPositions' | 'positions'>, statuses: SymbolStatus[], equity: number, template?: string): Map<string, string> | undefined {
-  const max = account.maxPositions
+  const max = maxPositionsOf(account, template)
   if (!max) return undefined
   const state = new Map(statuses.map((st) => [st.symbol, st.state]))
   const kept = account.positions.filter((p) => state.get(p.symbol) !== 'exit').length
@@ -248,7 +256,8 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
   let cash = m.cash
   let openRisk = m.openRisk
   const places = placesFor(account, statuses, equity, strategy.template)
-  const sizePolicy = account.maxPositions ? { ...policy, maxOpenPositions: account.maxPositions } : policy
+  const maxPositions = maxPositionsOf(account, strategy.template)
+  const sizePolicy = maxPositions ? { ...policy, maxOpenPositions: maxPositions } : policy
   const out: AssistantItem[] = []
   for (const st of statuses) {
     const p = account.positions.find((x) => x.symbol === st.symbol)
@@ -319,7 +328,7 @@ export function assistantItems({ strategy, account, statuses, data, policy, regi
       continue
     }
     if (noStop) {
-      const size = slotShares({ price: st.close, equity, cash, slots: account.maxPositions ?? slots, policy, multiplier: regime?.multiplier, label: m.label, budget: m.budget })
+      const size = slotShares({ price: st.close, equity, cash, slots: maxPositions ?? slots, policy, multiplier: regime?.multiplier, label: m.label, budget: m.budget })
       cash -= size.shares * st.close
       out.push({ ...base, kind: 'enter', side: 'buy', shares: size.shares, basis: size.basis })
       continue

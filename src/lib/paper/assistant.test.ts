@@ -225,6 +225,14 @@ describe('最多持有檔數', () => {
     expect([...left.keys()].sort()).toEqual(['TW:1', 'TW:5'])
   })
 
+  it('holds 3 by default on a surprise card with no setting of its own', () => {
+    const statuses = [heldSt, ...Array.from({ length: 45 }, (_, i) => st(i + 1, 10 + i))]
+    const acct = { ...account([held], -10_000), initialCash: 0, budget: 40_000 }
+    const items = assistantItems({ strategy: drift, account: acct, statuses, data: {}, policy, accounts: [acct], funds: { TW: { capital: 800_000 } } as never })
+    expect(items.filter((i) => i.kind === 'enter').map((i) => i.symbol)).toEqual(['TW:44', 'TW:45'])
+    expect(placesFor({ positions: [] }, [st(1, 10)], 40_000, 'donchian')).toBeUndefined()
+  })
+
   it('changes nothing without a limit', () => {
     expect(placesFor({ positions: [] }, [st(1, 10)], 40_000)).toBeUndefined()
   })

@@ -13,7 +13,7 @@ import {
 import { STRATEGY_TEMPLATES, formatSymbol, parseSymbolList } from '../lib/backtest/templates'
 import { liveGate, paperRulesFor } from '../lib/calculations/strategyProgress'
 import { cadenceOf, DEFAULT_DECISION_DAY, WEEKDAY_LABELS } from '../lib/backtest/weekly'
-import { adviceAnchor, orderChecks, resolveItem } from '../lib/paper/assistant'
+import { adviceAnchor, maxPositionsOf, orderChecks, resolveItem } from '../lib/paper/assistant'
 import { SymbolAdvice, SymbolToggle } from '../components/paper/SymbolAdvice'
 import { adviseAccount, fetchQuotes, priceSymbols, routineAccounts, runPaperRoutine, type RoutineProgress } from '../lib/paper/routine'
 import { RoutineProgressPanel } from '../components/paper/RoutineProgressPanel'
@@ -419,6 +419,7 @@ export function PaperPage() {
   const pool = account ? poolOf(accounts, account.market, funds) : null
   // The strategy's 資金上限, when it has one (handbook 10 §7.2).
   const own = account && pool ? accountMoney(account, pool.available) : null
+  const maxHold = account ? maxPositionsOf(account, strategy?.template) : undefined
   const showOverview = overview && !creating && !leave && accounts.length > 0
   const showAccount = !!account && !!stats && !creating && !leave && !showOverview
   // The symbol whose suggestion is open, as 「table|symbol」 so the closes
@@ -631,7 +632,7 @@ export function PaperPage() {
               value={money(stats.holdings)}
               hint={
                 own
-                  ? `資金上限 ${money(own.budget)}・還可用 ${money(own.available)}${account.maxPositions ? `・最多 ${account.maxPositions} 檔，每檔約 ${money(own.budget / account.maxPositions)}` : ''}（在總覽修改）`
+                  ? `資金上限 ${money(own.budget)}・還可用 ${money(own.available)}${maxHold ? `・最多 ${maxHold} 檔，每檔約 ${money(own.budget / maxHold)}` : ''}（在總覽修改）`
                   : pool && pool.equity > 0
                     ? `占總資金 ${pct(stats.holdings / pool.equity)}・現金池可用 ${money(pool.available)}`
                     : undefined

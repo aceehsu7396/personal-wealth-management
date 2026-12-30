@@ -11,7 +11,7 @@ import { EquityChart } from '../charts/BacktestCharts'
 import { Badge, Card, DataTable, StatTile, type Column } from '../ui'
 import { inputClass } from '../forms/FormField'
 import type { PaperAccount, PaperFunds } from '../../lib/storage/schema'
-import { OPEN_RISK_LIMIT_PERCENT } from '../../lib/paper/assistant'
+import { OPEN_RISK_LIMIT_PERCENT, maxPositionsOf } from '../../lib/paper/assistant'
 
 const UNIT: Record<Market, string> = { TW: '元', US: '美元' }
 const MARKET: Record<Market, string> = { TW: '台股', US: '美股' }
@@ -97,10 +97,15 @@ function CapitalEditor({ t }: { t: MarketTotal }) {
 // strongest entry signals, each an equal share of the money. Saved on the
 // account; clearing it goes back to no limit.
 function MaxPositionsEditor({ id, name }: { id: string; name: string }) {
-  const max = useAppStore((s) => s.paperAccounts.find((a) => a.id === id)?.maxPositions)
+  const own = useAppStore((s) => s.paperAccounts.find((a) => a.id === id)?.maxPositions)
+  const template = useAppStore((s) => {
+    const sid = s.paperAccounts.find((a) => a.id === id)?.strategyId
+    return s.tradingStrategies.find((x) => x.id === sid)?.template
+  })
+  const max = maxPositionsOf({ maxPositions: own }, template)
   const replacePaperAccount = useAppStore((s) => s.replacePaperAccount)
   const [editing, setEditing] = useState(false)
-  const [value, setValue] = useState(max ? String(max) : '')
+  const [value, setValue] = useState(own ? String(own) : '')
   const next = Math.floor(Number(value))
   const save = (maxPositions: number | undefined) => {
     const account = useAppStore.getState().paperAccounts.find((a) => a.id === id)
@@ -112,7 +117,7 @@ function MaxPositionsEditor({ id, name }: { id: string; name: string }) {
   if (!editing)
     return (
       <span className="mt-1 block text-xs text-gray-500 dark:text-gray-400">
-        {max ? `最多持有 ${max} 檔` : '持有檔數不限'}
+        {max ? `最多持有 ${max} 檔${own === undefined ? '（預設）' : ''}` : '持有檔數不限'}
         <button type="button" className={`ml-1 ${linkClass}`} onClick={() => setEditing(true)} aria-label={`${max ? '修改' : '設定'}${name}的最多持有檔數`}>
           {max ? '修改' : '設定'}
         </button>
@@ -124,7 +129,7 @@ function MaxPositionsEditor({ id, name }: { id: string; name: string }) {
       <button type="button" disabled={!(next >= 1)} className="rounded-md bg-indigo-600 px-2 py-0.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-50" onClick={() => save(next)}>
         儲存
       </button>
-      {max !== undefined && (
+      {own !== undefined && (
         <button type="button" className="text-gray-600 hover:underline dark:text-gray-400" onClick={() => save(undefined)}>
           清除
         </button>
